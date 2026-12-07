@@ -1,0 +1,46 @@
+name: Publicar o site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+  conferir:
+    needs: publicar
+    runs-on: ubuntu-latest
+    steps:
+      - name: O site abre?
+        run: |
+          URL="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          for i in 1 2 3 4 5 6; do curl -sfL "$URL/sistema/" | grep -q "Impacto e Cia" && break || sleep 10; done
+          curl -sfL "$URL/sistema/" | grep -q "Impacto e Cia"
+          curl -sfL "$URL/vendor/supabase.js" -o /dev/null
+          curl -sfL "$URL/config.js" | grep -q "supabase.co"
+          echo "Site no ar: $URL/sistema/"
+      - name: O Supabase responde?
+        run: |
+          URL=$(curl -sfL "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/config.js" | grep -o "https://[a-z0-9]*\.supabase\.co")
+          CHAVE=$(curl -sfL "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/config.js" | grep -o "sb_publishable_[A-Za-z0-9_-]*")
+          curl -sf -X POST "$URL/functions/v1/admin" -H "apikey: $CHAVE" -H "Content-Type: application/json" -d '{"acao":"estado"}' | tee /dev/stderr | grep -q configurado
+          # sem login, o banco não entrega nada (regras de acesso)
+          COD=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/sistema_doc?select=*" -H "apikey: $CHAVE")
+          echo "anônimo lendo os dados → HTTP $COD"; test "$COD" = "401"
