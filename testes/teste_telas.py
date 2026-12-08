@@ -60,7 +60,7 @@ def rpc(nome, a, uid):
         if p != 'admin': raise Erro('Somente o administrador pode alterar os dados.', '42501', 403)
         DOCS['operacional'], DOCS['restrito'] = a['p_operacional'], a['p_restrito']; VERSAO[0] += 1
         OSP[:] = [{'id': o['id'], 'veiculo': o.get('veiculo'), 'placa': o.get('placa'), 'cor': o.get('cor'), 'etapa': o.get('etapa', 0), 'entrada': o.get('entrada'), 'previsao': o.get('previsao'),
-                   'desde_etapa': o.get('desdeEtapa'), 'entregue': o.get('entregue'), 'servicos': o.get('sol', []), 'pecas': [{'nome': x['nome'], 'qtd': x['qtd'], 'origem': x['origem']} for x in o.get('pecas', [])]} for o in a['p_operacional'].get('OS', [])]
+                   'desde_etapa': o.get('desdeEtapa'), 'entregue': o.get('entregue'), 'servicos': o.get('sol', []), 'pecas': [{k: x[k] for k in ('nome', 'qtd', 'origem', 'orc', 'chegou', 'chegouEm') if x.get(k) is not None} for x in o.get('pecas', [])]} for o in a['p_operacional'].get('OS', [])]
         return VERSAO[0]
     t = next((x for x in TAR if x['id'] == a.get('p_tarefa')), None)
     if nome == 'criar_tarefa':
@@ -278,6 +278,42 @@ with sync_playwright() as pw:
     pg.evaluate("conferirVersao()"); pg.wait_for_timeout(1500)
     checar('Mudança vista na ficha' in pg.inner_text('#mdlBox'), 'sem ninguém digitando, a tela se atualiza sozinha')
     TAR.pop(); pg.evaluate("closeModal()")
+    # orçamento do Cilia em PDF (arquivo de exemplo fora do repositório: tem dados reais de cliente)
+    PDF = __import__('os').environ.get('ORCAMENTO_EXEMPLO', '')
+    if PDF and __import__('os').path.exists(PDF):
+        pg.evaluate("nav('os')"); pg.wait_for_timeout(200)
+        with pg.expect_file_chooser() as fc: pg.click("button:has-text('Importar orçamento')")
+        fc.value.set_files(PDF); pg.wait_for_selector('#orc_b', timeout=20000)
+        # tudo o que se espera vem do próprio PDF lido (nenhum dado do orçamento fica escrito neste teste)
+        L = json.loads(pg.evaluate("""JSON.stringify({placa:ORC_LIDO.placa,cliente:ORC_LIDO.cliente,np:ORC_LIDO.itens.filter(function(i){return i.troca||i.fornecimento}).length,
+          ns:ORC_LIDO.itens.filter(function(i){return !(i.troca||i.fornecimento)}).length,soma:ORC_LIDO.somaPecas,total:ORC_LIDO.totalGeral,confere:ORC_LIDO.confereTotal,
+          serv:(function(){var s=ORC_LIDO.itens.find(function(i){return !(i.troca||i.fornecimento)});return s?s.nome+' — '+descServ(s):''})()})"""))
+        globals()['ORC_TESTE'] = L
+        txt = pg.inner_text('#dlgBox')
+        checar(L['confere'] and 'Conferido' in txt and f"Peças ({L['np']})" in txt and L['placa'] in txt and L['np'] >= 2, 'PDF do Cilia lido: peças, serviços e soma conferida com o Total Peças')
+        pg.select_option('.orc-forn[data-k="1"]', 'Seguradora')
+        pg.click('#orc_b'); pg.wait_for_selector('#mdlBox h2'); pg.wait_for_timeout(500)
+        txt = pg.inner_text('#mdlBox'); n = L['np']
+        checar(f"{n - 1} peças da oficina" in txt and '1 peça da seguradora' in txt and f"0 de {n} chegaram" in txt, 'OS criada com peças separadas por fornecimento')
+        checar(not L['ns'] or L['serv'] in txt, 'reparo e pintura viram solicitações da OS')
+        pg.click("#mdlBox td input[type=checkbox] >> nth=0"); pg.wait_for_timeout(600)
+        txt = pg.inner_text('#mdlBox')
+        checar(f"1 de {n} chegaram" in txt and pg.locator('#mdlBox input[type=date]').count() == 1, 'marcar chegada mostra contagem e data')
+        pg.wait_for_timeout(800)
+        op = next(o for o in DOCS['operacional']['OS'] if o['placa'] == L['placa']); rf = DOCS['restrito']['osFin'][str(op['id'])]
+        checar(all('preco' not in x and 'custo' not in x for x in op['pecas']) and 'orc' not in op and 'cobrado' not in op, 'valores do orçamento NÃO vão para o documento operacional')
+        checar(abs(sum(rf['pecasPreco']) - L['soma']) < 0.01 and rf['orc']['totalGeral'] == L['total'] and rf['cobrado'] == L['total'], 'valores ficam no documento restrito (iguais aos do PDF)')
+        checar(op['pecas'][0]['chegou'] is True and op['pecas'][0]['chegouEm'], 'chegada salva com data')
+        pg.evaluate("closeModal()")
+        with pg.expect_file_chooser() as fc: pg.evaluate("importarOrcamento(" + str(op['id']) + ")")
+        fc.value.set_files(PDF); pg.wait_for_selector('#orc_b', timeout=20000)
+        checar('já foi importado' in pg.inner_text('#dlgBox'), 'reimportar o mesmo orçamento avisa')
+        pg.click('#orc_b'); pg.wait_for_timeout(600)
+        checar(len(next(o for o in DOCS['operacional']['OS'] if o['placa'] == L['placa'])['pecas']) == n, 'reimportar não duplica peças')
+        pg.evaluate("closeModal()")
+        pg.screenshot(path=f'{OUT}/7-admin-orcamento.png')
+    else:
+        print('  (pulado) importação do PDF: defina ORCAMENTO_EXEMPLO com um PDF do Cilia')
     checar(not erros, 'admin: nenhum erro de JavaScript ' + (str(erros[:3]) if erros else ''))
     ctx.close()
 
@@ -324,6 +360,13 @@ with sync_playwright() as pw:
     txt = pg.inner_text('#mdlBox')
     checar('Rafael Souza' in txt and 'Concluída' in txt and 'Cliente Secreto' not in txt, 'ficha do carro no pátio: quem fez cada parte, sem cliente')
     pg.screenshot(path=f'{OUT}/5-patio-ficha-carro.png', full_page=True)
+    L = globals().get('ORC_TESTE')
+    if L and any(o['placa'] == L['placa'] for o in OSP):
+        oid = next(o['id'] for o in OSP if o['placa'] == L['placa'])
+        pg.evaluate(f"closeModal();atualizarTarefas()"); pg.wait_for_timeout(600); pg.evaluate(f"abrirOSP({oid})"); pg.wait_for_selector('#mdlBox h2'); pg.wait_for_timeout(300)
+        txt = pg.inner_text('#mdlBox')
+        checar(f"1 de {L['np']} chegaram" in txt and 'Seguradora' in txt and 'aguardando' in txt and 'R$' not in txt and (not L['cliente'] or L['cliente'].upper() not in txt.upper()), 'pátio vê peças, fornecimento e chegada, sem preço nem cliente')
+        pg.screenshot(path=f'{OUT}/8-patio-pecas.png', full_page=True)
     pg.evaluate("closeModal();nav('feito')"); pg.wait_for_timeout(200)
     checar('Pintura da porta' in pg.inner_text('#view'), '"O que já fiz" lista a tarefa concluída')
     checar(not erros, 'pintor: nenhum erro de JavaScript ' + (str(erros[:3]) if erros else ''))

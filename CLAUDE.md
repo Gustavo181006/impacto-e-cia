@@ -21,4 +21,7 @@ Projeto Supabase: `zztdgqxoafxkegabtdgx` (sa-east-1). Backups: repositório priv
 `sistema_doc`: duas linhas, `operacional` e `restrito`, só o administrador lê; `versao` para controle de conflito.
 `usuarios`, `funcoes`, `usuario_funcoes`; `os_patio` (visão técnica das OS); `os_tarefas` + `os_tarefa_eventos`
 (quem fez cada parte, só acrescenta); fotos no Storage privado `fotos-os/<os>/<tarefa>/`; `auditoria` (só admin lê).
+Peças da OS: `origem` (Oficina|Seguradora|Cliente), `orc`, `chegou`, `chegouEm` no operacional; `preco` e o resumo
+`orc` do orçamento só no restrito (`osFin.pecasPreco`, `osFin.orc`). Leitor do PDF do Cilia: `site/shared/orcamento-cilia.js`
+(pdf.js em `site/vendor/pdfjs`). Nunca versionar orçamentos reais nem dados deles em testes (têm dados de clientes).
 Mudanças de esquema: novo arquivo em `supabase/migrations/` + aplicar no projeto.

@@ -34,6 +34,15 @@ mesmo chamando a API direto, o pátio não recebe nada além do que está acima.
 4. Esqueceu a senha: o administrador gera outra senha provisória. Saiu da oficina: **Desativar** (o acesso para na
    hora, o nome continua no histórico). 5 senhas erradas seguidas bloqueiam aquele usuário por 15 minutos.
 
+## Orçamento do Cilia e peças
+- **Importar orçamento (PDF):** em Veículos/OS ou na ficha da OS. O PDF exportado pelo Cilia é lido no próprio
+  navegador (não é enviado a ninguém). O sistema cria a OS (ou junta à OS aberta com a mesma placa), lista as peças com
+  o fornecimento de cada uma e confere a soma das peças com o "Total Peças" do PDF antes de salvar. Itens só de reparo
+  e pintura viram solicitações da OS (o pátio vê). Reimportar o mesmo orçamento não duplica peças.
+- **Peças da OS:** contagem por fornecimento (oficina, seguradora, cliente), "Chegou?" com a data de chegada e alerta no
+  painel enquanto faltar peça. O pátio vê nome, fornecimento e se chegou; preços ficam só com o administrador.
+- Só o PDF original do Cilia é aceito (foto ou digitalização não tem o texto para ler).
+
 ## Primeira configuração (instalação nova)
 1. No painel do Supabase: **Edge Functions → Secrets → `CODIGO_INSTALACAO`** com um código só seu.
 2. Abra o endereço do sistema: ele leva à tela de configuração inicial. Digite o código e crie o

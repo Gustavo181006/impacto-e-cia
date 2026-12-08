@@ -246,6 +246,7 @@ label.btn input[hidden]{display:none}
 
 <script src="../vendor/supabase.js"></script>
 <script src="../config.js"></script>
+<script src="../shared/orcamento-cilia.js"></script>
 <script>
 /* ================= Utilidades ================= */
 var HOJE=new Date();HOJE.setHours(0,0,0,0);
@@ -328,6 +329,7 @@ function alertas(){
  OS.forEach(function(o){if(parado(o)&&!atrasado(o))a.push({c:'warn',i:'🐢',t:'<b>Parado</b> — OS '+o.id+' · '+esc(o.veiculo)+' está há '+diasTxt(diasEtapa(o))+' em “'+ETAPAS[o.etapa]+'”',os:o.id})});
  FIN.forEach(function(f){if(!f.pag&&f.venc<HOJE)a.push({c:'bad',i:'🧾',t:'<b>'+(f.forma==='Boleto'?'Boleto atrasado':'Conta vencida')+'</b> — '+esc(f.desc)+' ('+esc(f.parte)+'), venceu em '+fd(f.venc)+(isAdm()?' · '+brl(f.valor):''),go:isAdm()?'fin':null})});
  FIN.forEach(function(f){var n=diff(f.venc,HOJE);if(!f.pag&&n>=0&&n<=7)a.push({c:'warn',i:'📅',t:'<b>'+(f.t==='r'?'A receber':'A pagar')+' em '+(n===0?'hoje':plural(n,'dia','dias'))+'</b> — '+esc(f.desc)+' · '+fd(f.venc)+(isAdm()?' · '+brl(f.valor):''),go:isAdm()?'fin':null})});
+ OS.forEach(function(o){if(o.etapa>=10)return;var r=resumoPecas(o.pecas||[]);if(r.falta)a.push({c:'warn',i:'🚚',t:'<b>Peças a chegar</b> — OS '+o.id+' · '+esc(o.veiculo)+' ('+esc(o.placa)+'): '+r.chegaram+' de '+r.total+' chegaram',os:o.id});else if(r.total&&o.etapa===1)a.push({c:'ok',i:'✅',t:'<b>Todas as peças chegaram</b> — OS '+o.id+' · '+esc(o.veiculo)+' está em “Aguardando peças” e pode avançar',os:o.id})});
  ESTOQUE.forEach(function(p){if(p.qtd<p.min)a.push({c:'warn',i:'📦',t:'<b>Estoque baixo</b> — '+esc(p.nome)+': '+p.qtd+' em estoque (mínimo '+p.min+')',go:'estoque'})});
  if(waPend)a.push({c:'bad',i:'💬',t:'<b>WhatsApp</b> — '+plural(waPend,'cliente aguarda','clientes aguardam')+' atendimento da equipe',go:'whatsapp'});
  DOCS.forEach(function(x){if(!x.assinado)a.push({c:'',i:'✍️',t:'<b>Documento pendente de assinatura</b> — '+esc(x.tipo)+' de '+esc(x.func)+' (emitido em '+fd(x.criado)+')',go:isAdm()?'rh':'equipe'})});
@@ -410,7 +412,7 @@ PG.dashboard=function(){
 var osQ='',osF='';
 PG.os=function(){
  var list=OS.filter(function(o){var q=osQ.toLowerCase();return (!q||(o.cliente+o.veiculo+o.placa+o.id).toLowerCase().indexOf(q)>=0)&&(osF===''||(osF==='atr'?atrasado(o):o.etapa===+osF))});
- var h=head('Veículos e ordens de serviço',OS.filter(function(o){return o.etapa<10}).length+' veículos na oficina · clique em uma linha para abrir a ficha da OS.','<button class="btn p" onclick="novoVeiculo()">+ Novo veículo</button>');
+ var h=head('Veículos e ordens de serviço',OS.filter(function(o){return o.etapa<10}).length+' veículos na oficina · clique em uma linha para abrir a ficha da OS.','<button class="btn" onclick="importarOrcamento()">📄 Importar orçamento (PDF)</button><button class="btn p" onclick="novoVeiculo()">+ Novo veículo</button>');
  h+='<div class="filters"><label class="f" style="flex:1;min-width:200px">Buscar<input class="inp" id="osq" placeholder="Cliente, veículo, placa ou nº da OS" value="'+esc(osQ)+'" oninput="osQ=this.value;rerenderOS()"></label><label class="f">Etapa<select id="osf" onchange="osF=this.value;rerenderOS()"><option value="">Todas</option><option value="atr"'+(osF==='atr'?' selected':'')+'>⏰ Atrasados</option>'+ETAPAS.map(function(e,i){return '<option value="'+i+'"'+(osF===String(i)?' selected':'')+'>'+e+'</option>'}).join('')+'</select></label></div>';
  h+='<div class="tw" id="osTable"><table><thead><tr><th>OS</th><th>Cliente</th><th>Veículo</th><th>Placa</th><th>Origem</th><th>Etapa</th><th>Progresso</th><th class="n">Dias</th></tr></thead><tbody>'+
  (list.length?list.map(function(o){return '<tr class="click" onclick="openOS('+o.id+')"><td><b>'+o.id+'</b></td><td>'+esc(o.cliente)+'</td><td class="nw">'+esc(o.veiculo)+'</td><td class="nw">'+esc(o.placa)+'</td><td class="nw">'+(o.origem==='Particular'?'<span class="b mut">Particular</span>':'🛡️ '+esc(o.origem))+'</td><td>'+etB(o)+'</td><td><div class="row" style="gap:8px;flex-wrap:nowrap">'+prog(progresso(o),o.etapa>=9)+'<span class="sm mu">'+progresso(o)+'%</span></div></td><td class="n">'+diasOS(o)+'</td></tr>'}).join(''):'<tr><td colspan="8" class="empty">Nenhum veículo encontrado.</td></tr>')+'</tbody></table></div>';
@@ -455,7 +457,7 @@ function openOS(id,keep){
  var sol=o.sol.length?'<ul style="margin:0;padding-left:20px">'+o.sol.map(function(s){return '<li>'+esc(s)+'</li>'}).join('')+'</ul>':'<p class="mu">Nenhuma solicitação registrada.</p>';
  var fg=[['entrada','📥 Entrada'],['execucao','🛠️ Execução'],['final','🏁 Resultado final']]; // fotos ficam só nesta sessão (armazenamento de fotos ainda não implementado)
  var fotos='<div class="ph3">'+fg.map(function(g){var a=o.fotos[g[0]],cells='';for(var i=0;i<Math.max(3,a.length);i++)cells+='<div class="pic">'+(a[i]?'<img src="'+a[i]+'" alt="">':'📷')+'</div>';return '<div><b class="sm">'+g[1]+'</b><div class="phs" style="margin-top:6px">'+cells+'</div><label class="upl">+ Adicionar foto<input type="file" accept="image/*" onchange="addFoto('+o.id+',\''+g[0]+'\',this)"></label></div>'}).join('')+'</div>';
- var pc='<div class="tw sm"><table><thead><tr><th>Peça</th><th class="n">Qtd</th><th class="n">Custo</th><th>Origem</th></tr></thead><tbody>'+(o.pecas.length?o.pecas.map(function(p){return '<tr><td>'+esc(p.nome)+'<br><span class="sm mu">'+esc(p.cod)+'</span></td><td class="n">'+p.qtd+'</td><td class="n">'+(p.origem==='Oficina'?money(p.qtd*p.custo):'<span class="mu sm">sem custo</span>')+'</td><td><span class="b '+(p.origem==='Oficina'?'':'mut')+'">'+p.origem+'</span></td></tr>'}).join(''):'<tr><td colspan="4" class="empty">Nenhuma peça vinculada.</td></tr>')+'</tbody></table></div>';
+ var pc=pecasOSHtml(o);
  var fin;
  if(isAdm()){
   var cp=custoPecas(o),ou=outros(o),l=lucro(o),lan=FIN.filter(function(f){return f.os===o.id});
@@ -466,7 +468,7 @@ function openOS(id,keep){
   '<div><h3>Lançamentos ligados à OS</h3><div class="tw sm"><table><thead><tr><th>Lançamento</th><th class="n">Valor</th><th>Venc.</th><th>Situação</th></tr></thead><tbody>'+(lan.length?lan.map(function(f){return '<tr><td>'+(f.t==='r'?'⬆️ ':'⬇️ ')+esc(f.desc)+'<br><span class="sm mu">'+esc(f.parte)+' · '+f.cat+'</span></td><td class="n">'+brl(f.valor)+'</td><td class="nw">'+fd(f.venc)+'</td><td>'+situB(f)+'</td></tr>'}).join(''):'<tr><td colspan="4" class="empty">Sem lançamentos.</td></tr>')+'</tbody></table></div></div></div></div>';
  }else fin='<div class="card mt"><h2>Ficha financeira</h2><div class="empty">🔒 restrito — valores visíveis apenas para a Administração.</div></div>';
  var hist='<div class="tw sm"><table><thead><tr><th>Data e hora</th><th>Alteração</th><th>Quem alterou</th></tr></thead><tbody>'+o.hist.slice().reverse().map(function(x){return '<tr><td class="nw">'+fdh(x.dt)+'</td><td>'+esc(x.txt)+'</td><td class="nw">'+esc(x.quem)+'</td></tr>'}).join('')+'</tbody></table></div>';
- var body=info+alerts+stage+'<div class="card"><h2>Partes do serviço e responsáveis <button class="btn sm p" onclick="dlgTarefa('+o.id+')">+ Tarefa</button></h2>'+serv+'<details class="mt"><summary class="sm" style="cursor:pointer;font-weight:600">Histórico das tarefas (quem designou, trocou, iniciou e concluiu)</summary><div class="mt">'+historicoTarefas(o.id)+'</div></details></div><div class="grid g12 mt"><div class="card"><h2>Linha do tempo</h2>'+tl+'</div><div><div class="card"><h2>Solicitações do cliente</h2>'+sol+'</div><div class="card mt"><h2>Peças da OS <button class="btn sm" onclick="dlgPecaOS('+o.id+')">+ Adicionar peça</button></h2>'+pc+'</div></div></div>'+
+ var body=info+alerts+stage+'<div class="card"><h2>Partes do serviço e responsáveis <button class="btn sm p" onclick="dlgTarefa('+o.id+')">+ Tarefa</button></h2>'+serv+'<details class="mt"><summary class="sm" style="cursor:pointer;font-weight:600">Histórico das tarefas (quem designou, trocou, iniciou e concluiu)</summary><div class="mt">'+historicoTarefas(o.id)+'</div></details></div><div class="card mt"><h2>Peças da OS <span class="row" style="gap:6px"><button class="btn sm" onclick="importarOrcamento('+o.id+')">📄 Importar orçamento (PDF)</button><button class="btn sm" onclick="dlgPecaOS('+o.id+')">+ Adicionar peça</button></span></h2>'+pc+'</div><div class="grid g12 mt"><div class="card"><h2>Linha do tempo</h2>'+tl+'</div><div><div class="card"><h2>Solicitações do cliente</h2>'+sol+'</div></div></div>'+
  '<div class="card mt"><h2>Fotos <small class="mu sm">ficam só nesta sessão do navegador</small></h2>'+fotos+'</div>'+fin+
  '<div class="grid g2 mt"><div class="card"><h2>Histórico de status</h2>'+hist+'</div><div class="card"><h2>Observações internas</h2><textarea class="inp" id="obs_'+o.id+'" style="min-height:130px">'+esc(o.obs)+'</textarea><div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn p" onclick="salvarObs('+o.id+')">Salvar observações</button></div></div></div>';
  showModal('OS '+o.id+' · '+esc(o.veiculo),body,'',true);
@@ -492,7 +494,7 @@ function addPecaOS(id){
  if(ori==='Oficina'){var p=ESTOQUE.find(function(x){return x.cod===val('po_pec')});if(!p)return toast('Selecione uma peça',1);if(p.qtd<q)return toast('Estoque insuficiente ('+p.qtd+' un.)',1);
   p.qtd-=q;o.pecas.push({cod:p.cod,nome:p.nome,qtd:q,custo:p.custo,origem:'Oficina'});MOVS.unshift({dt:new Date(),cod:p.cod,nome:p.nome,tipo:'Saída',qtd:q,os:id,quem:quem()});
   o.hist.push({dt:new Date(),quem:quem(),txt:'Peça adicionada: '+p.nome+' ('+q+' un.)'});logA('📦','Saída de '+p.nome+' para a OS '+id);}
- else{if(!need(['po_nome']))return;o.pecas.push({cod:'—',nome:val('po_nome'),qtd:q,custo:0,origem:ori});o.hist.push({dt:new Date(),quem:quem(),txt:'Peça ('+ori.toLowerCase()+') registrada: '+val('po_nome')});}
+ else{if(!need(['po_nome']))return;o.pecas.push({cod:'—',nome:val('po_nome'),qtd:q,custo:0,origem:ori,chegou:false,chegouEm:null});o.hist.push({dt:new Date(),quem:quem(),txt:'Peça ('+ori.toLowerCase()+') registrada: '+val('po_nome')});}
  closeDlg();refresh();toast('Salvo com sucesso');
 }
 function dlgReceb(id){var o=getOS(id);
@@ -881,7 +883,7 @@ function cardTarefa(t,livre){
  return '<div class="tcard'+(atr?' atr':t.situacao==='em_andamento'?' and':'')+'"><div class="row"><span class="placa">'+esc(o.placa||'—')+'</span><span class="sp"></span>'+(livre?'<span class="b">Livre</span>':sitB(t))+'</div>'+
   '<div class="tv">'+esc(o.veiculo||'')+(o.cor&&o.cor!=='—'?' · '+esc(o.cor):'')+' · OS '+o.id+'</div><div class="tt">'+esc(t.descricao)+' <span class="b mut">'+esc(nomeF(t.funcao_id))+'</span></div>'+
   '<div class="sm '+(atr?'':'mu')+'"'+(atr?' style="color:var(--bad);font-weight:700"':'')+'>'+(atr?'⏰ Atrasado · ':'')+'Prazo do carro: '+fd(o.previsao)+' · '+esc(ETAPAS[o.etapa])+'</div>'+
-  (o.etapa===1?'<div class="al warn" style="margin:2px 0 0">🔩 Carro aguardando peças</div>':'')+
+  (function(){var r=resumoPecas(o.pecas||[]);return r.falta?'<div class="al warn" style="margin:2px 0 0">🚚 Peças: '+r.chegaram+' de '+r.total+' chegaram</div>':o.etapa===1?'<div class="al warn" style="margin:2px 0 0">🔩 Carro aguardando peças</div>':''})()+
   (t.iniciada_em?'<div class="sm mu">Iniciada em '+fdhc(t.iniciada_em)+'</div>':'')+(fila?'<div class="al warn" style="margin:2px 0 0">📶 Registro guardado neste celular, aguardando internet</div>':'')+
   '<div class="acoes">'+acoes+'<button class="btn" onclick="abrirOSP('+o.id+')">Ver carro</button></div></div>';
 }
@@ -908,7 +910,7 @@ function abrirOSP(id){
  var info='<div class="info">'+[['Placa',esc(o.placa||'—')],['Veículo',esc(o.veiculo||'—')],['Cor',esc(o.cor||'—')],['Etapa',esc(ETAPAS[o.etapa])],['Entrada',fd(o.entrada)],['Prazo',fd(o.previsao)+(atrasadoP(o)?' ⚠️':'')]].map(function(x){return '<div><small>'+x[0]+'</small><b>'+x[1]+'</b></div>'}).join('')+'</div>';
  var tab=ts.length?'<div class="tw"><table><thead><tr><th>Parte do serviço</th><th>Função</th><th>Responsável</th><th>Situação</th><th>Início</th><th>Fim</th></tr></thead><tbody>'+ts.map(function(t){return '<tr><td><b>'+esc(t.descricao)+'</b>'+(t.observacao?'<br><span class="sm mu">“'+esc(t.observacao)+'”</span>':'')+fotosBtn(t)+'</td><td>'+esc(nomeF(t.funcao_id))+'</td><td>'+(t.responsavel?esc(nomeU(t.responsavel)):'<span class="mu">Livre</span>')+'</td><td>'+sitB(t)+'</td><td class="nw">'+fdhc(t.iniciada_em)+'</td><td class="nw">'+fdhc(t.concluida_em)+'</td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">O administrador ainda não definiu as tarefas deste carro.</div>';
  var serv=o.servicos.length?'<ul style="margin:0;padding-left:20px">'+o.servicos.map(function(s){return '<li>'+esc(s)+'</li>'}).join('')+'</ul>':'<p class="mu">Nenhum serviço descrito.</p>';
- var pc=o.pecas.length?'<ul style="margin:0;padding-left:20px">'+o.pecas.map(function(p){return '<li>'+esc(p.nome)+' · '+esc(p.qtd)+' un.'+(p.origem&&p.origem!=='Oficina'?' <span class="b mut">'+esc(p.origem)+'</span>':'')+'</li>'}).join('')+'</ul>':'<p class="mu">Nenhuma peça vinculada.</p>';
+ var pc=o.pecas.length?chipsPecas(o.pecas)+'<ul style="margin:0;padding-left:20px">'+o.pecas.map(function(p){return '<li>'+esc(p.nome)+' · '+esc(p.qtd)+' un. <span class="b mut">'+esc(p.origem||'Oficina')+'</span> '+(pecaChegou(p)?'<span class="b ok">chegou'+(p.chegouEm?' '+fd(new Date(p.chegouEm)):'')+'</span>':'<span class="b warn">aguardando</span>')+'</li>'}).join('')+'</ul>':'<p class="mu">Nenhuma peça vinculada.</p>';
  showModal('🚗 '+esc(o.placa||'')+' · '+esc(o.veiculo||''),info+'<div class="card mt"><h2>Partes do serviço e responsáveis</h2>'+tab+'</div><div class="grid g2 mt"><div class="card"><h2>Serviços pedidos</h2>'+serv+'</div><div class="card"><h2>Peças</h2>'+pc+'</div></div><div class="card mt"><h2>Histórico</h2>'+historicoTarefas(o.id)+'</div>','',true);
 }
 PG.feito=function(){
@@ -1054,6 +1056,110 @@ function tabRegistro(){
  return '<div class="tw"><table><thead><tr><th>Quando</th><th>Quem</th><th>O que aconteceu</th></tr></thead><tbody>'+(AC.audit.length?AC.audit.map(function(a){return '<tr><td class="nw">'+fdhc(dt(a.criado_em))+'</td><td>'+esc(a.usuario?nomeU(a.usuario):'—')+'</td><td>'+esc(NOMES_ACAO[a.acao]||a.acao)+(a.alvo&&a.acao!=='login'&&a.acao!=='sistema_salvo'?' <span class="mu">'+esc(a.alvo)+'</span>':'')+'</td></tr>'}).join(''):'<tr><td colspan="3" class="empty">'+(AC.okAudit?'Sem registros ainda.':'Carregando…')+'</td></tr>')+'</tbody></table></div><p class="sm mu">Mostra os 150 registros mais recentes. Ninguém consegue editar ou apagar este registro.</p><button class="btn sm" onclick="AC.okAudit=false;render()">Atualizar</button>';
 }
 
+/* ================= Orçamento do Cilia (PDF) e peças da OS =================
+   Importa o PDF do Cilia (lido no próprio navegador), cria ou completa a OS, separa as peças por fornecimento
+   (Oficina / Seguradora / Cliente) e controla quais já chegaram e quando. Valores ficam só no documento restrito. */
+var FORNEC=['Oficina','Seguradora','Cliente'];
+function pecaRastreada(p){return !!(p.orc||p.origem!=='Oficina'||p.chegou!==undefined)} // peça do estoque já está na oficina
+function pecaChegou(p){return pecaRastreada(p)?!!p.chegou:true}
+function resumoPecas(pecas){
+ var r={total:pecas.length,chegaram:0,falta:0,por:{}};FORNEC.forEach(function(f){r.por[f]=0});
+ pecas.forEach(function(p){r.por[p.origem]=(r.por[p.origem]||0)+1;if(pecaChegou(p))r.chegaram++;else r.falta++});
+ return r;
+}
+function chipsPecas(pecas){
+ if(!pecas.length)return '';var r=resumoPecas(pecas);
+ return '<div class="row sm" style="gap:8px;margin-bottom:10px">'+FORNEC.filter(function(f){return r.por[f]}).map(function(f){return '<span class="b'+(f==='Oficina'?'':' mut')+'">'+(f==='Oficina'?'🏭':f==='Seguradora'?'🛡️':'👤')+' '+plural(r.por[f],'peça','peças')+' '+(f==='Oficina'?'da oficina':f==='Seguradora'?'da seguradora':'do cliente')+'</span>'}).join('')+
+  '<span class="b '+(r.falta?'warn':'ok')+'">'+(r.falta?'🚚 '+r.chegaram+' de '+r.total+' chegaram':'✅ todas as peças chegaram')+'</span></div>';
+}
+function pecasOSHtml(o){
+ if(!o.pecas.length)return '<div class="empty">Nenhuma peça vinculada. Use “Importar orçamento (PDF)” ou “+ Adicionar peça”.</div>';
+ return chipsPecas(o.pecas)+'<div class="tw sm"><table><thead><tr><th>Peça</th><th class="n">Qtd</th><th>Fornecimento</th><th>Chegou?</th><th>Data de chegada</th><th class="n">Valor</th></tr></thead><tbody>'+o.pecas.map(function(p,i){
+  var rast=pecaRastreada(p),val=p.preco?money(p.qtd*p.preco):p.origem==='Oficina'&&p.custo?money(p.qtd*p.custo):'<span class="mu sm">—</span>';
+  return '<tr><td>'+esc(p.nome)+(p.cod&&p.cod!=='—'?'<br><span class="sm mu">'+esc(p.cod)+'</span>':'')+'</td><td class="n">'+p.qtd+'</td>'+
+   '<td><select class="inp" style="min-width:120px" aria-label="Fornecimento de '+esc(p.nome)+'" onchange="mudarFornec('+o.id+','+i+',this.value)">'+FORNEC.map(function(f){return '<option'+(p.origem===f?' selected':'')+'>'+f+'</option>'}).join('')+'</select></td>'+
+   '<td>'+(rast?'<label class="row" style="gap:6px;flex-wrap:nowrap;cursor:pointer"><input type="checkbox" style="width:20px;height:20px" '+(p.chegou?'checked ':'')+'onchange="marcarChegada('+o.id+','+i+',this.checked)"> '+(p.chegou?'<span class="b ok">Chegou</span>':'<span class="b warn">Aguardando</span>')+'</label>':'<span class="b ok">Do estoque</span>')+'</td>'+
+   '<td>'+(rast&&p.chegou?'<input type="date" class="inp" value="'+(p.chegouEm?isoD(p.chegouEm):'')+'" aria-label="Data de chegada de '+esc(p.nome)+'" onchange="mudarDataChegada('+o.id+','+i+',this.value)">':'<span class="mu sm">—</span>')+'</td>'+
+   '<td class="n">'+val+'</td></tr>'}).join('')+'</tbody></table></div>'+
+  (o.orcNum?'<p class="sm mu" style="margin:8px 0 0">Orçamento Cilia nº '+esc(o.orcNum)+(o.orcData?' de '+esc(o.orcData):'')+(o.orc&&o.orc.totalGeral?' · total do orçamento '+money(o.orc.totalGeral)+' (peças '+money(o.orc.totalPecas||0)+' + mão de obra '+money(o.orc.totalMO||0)+(o.orc.horasMO?', '+String(o.orc.horasMO).replace('.',',')+' h':'')+')':'')+'</p>':'');
+}
+function marcarChegada(osId,i,ok){var o=getOS(osId),p=o&&o.pecas[i];if(!p)return;p.chegou=ok;p.chegouEm=ok?new Date(HOJE):null;
+ o.hist.push({dt:new Date(),quem:quem(),txt:(ok?'Peça chegou: ':'Peça marcada como não chegou: ')+p.nome});
+ var r=resumoPecas(o.pecas);refresh();toast(ok?(r.falta?'Chegada registrada · faltam '+r.falta:'Todas as peças chegaram'+(o.etapa===1?' — o carro pode avançar de etapa':'')):'Chegada desfeita')}
+function mudarDataChegada(osId,i,v){var o=getOS(osId),p=o&&o.pecas[i];if(!p||!v)return;var d=parseD(v);if(d>new Date())return toast('A data de chegada não pode ser no futuro.',1),refresh();p.chegouEm=d;refresh();toast('Data de chegada atualizada')}
+function mudarFornec(osId,i,v){var o=getOS(osId),p=o&&o.pecas[i];if(!p||FORNEC.indexOf(v)<0)return;
+ if(p.origem==='Oficina'&&!p.orc&&p.chegou===undefined&&p.cod&&p.cod!=='—'){toast('Peça que saiu do estoque continua como da oficina.',1);return refresh()}
+ p.origem=v;if(p.chegou===undefined)p.chegou=false;o.hist.push({dt:new Date(),quem:quem(),txt:'Fornecimento de '+p.nome+' → '+v});refresh()}
+
+// ---------- importar o PDF ----------
+var pdfjsCarregado=null,ORC_LIDO=null;
+function carregarPdfjs(){
+ if(!pdfjsCarregado)pdfjsCarregado=import('../vendor/pdfjs/pdf.min.mjs').then(function(m){m.GlobalWorkerOptions.workerSrc=new URL('../vendor/pdfjs/pdf.worker.min.mjs',location.href).href;return m});
+ return pdfjsCarregado;
+}
+function importarOrcamento(osId){
+ var inp=document.createElement('input');inp.type='file';inp.accept='application/pdf,.pdf';
+ inp.onchange=function(){var f=inp.files&&inp.files[0];if(!f)return;
+  if(!/pdf$/i.test(f.type)&&!/\.pdf$/i.test(f.name))return toast('Escolha o PDF do orçamento gerado pelo Cilia.',1);
+  if(f.size>15*1024*1024)return toast('Arquivo muito grande para um orçamento (máximo 15 MB).',1);
+  toast('Lendo o orçamento…');
+  Promise.all([carregarPdfjs(),f.arrayBuffer()]).then(function(r){return r[0].getDocument({data:new Uint8Array(r[1]),isEvalSupported:false}).promise})
+   .then(function(doc){return window.lerOrcamentoCilia(doc)}).then(function(dados){ORC_LIDO=dados;previaOrcamento(osId)})
+   .catch(function(e){console.error(e);toast('Não foi possível ler este PDF. Use o PDF original exportado pelo Cilia (não uma foto ou digitalização).',1)});
+ };
+ inp.click();
+}
+function previaOrcamento(osId){
+ var d=ORC_LIDO;if(!d)return;
+ var alvo=osId?getOS(osId):OS.find(function(o){return o.etapa<10&&o.placa.replace(/[^A-Z0-9]/gi,'').toUpperCase()===d.placa});
+ var pecas=d.itens.filter(function(i){return i.troca||i.fornecimento}),serv=d.itens.filter(function(i){return !(i.troca||i.fornecimento)});
+ var forn=function(t){t=(t||'').toLowerCase();return t.indexOf('segur')>=0?'Seguradora':t.indexOf('client')>=0?'Cliente':'Oficina'};
+ var ori=d.seguradora?(ORIGENS.find(function(x){return x.toLowerCase().indexOf(d.seguradora.toLowerCase().split(' ')[0])>=0})||'Outra seguradora'):(pecas.some(function(p){return forn(p.fornecimento)==='Seguradora'})?'Outra seguradora':'Particular');
+ var avisos=d.avisos.slice();
+ if(alvo&&alvo.placa.replace(/[^A-Z0-9]/gi,'').toUpperCase()!==d.placa&&d.placa)avisos.push('A placa do PDF ('+d.placa+') é diferente da placa da OS '+alvo.id+' ('+alvo.placa+').');
+ if(alvo&&alvo.orcNum&&alvo.orcNum===d.numero)avisos.push('Este orçamento (nº '+d.numero+') já foi importado nesta OS. Peças com o mesmo código não serão repetidas.');
+ var tab='<div class="tw sm"><table><thead><tr><th>Peça</th><th class="n">Qtd</th><th>Fornecimento</th><th class="n">Preço líquido</th></tr></thead><tbody>'+(pecas.length?pecas.map(function(p,k){
+  return '<tr><td>'+esc(p.nome)+(p.codigo?'<br><span class="sm mu">'+esc(p.codigo)+'</span>':'')+'</td><td class="n">'+String(p.qtd).replace('.',',')+'</td><td><select class="inp orc-forn" data-k="'+k+'">'+FORNEC.map(function(f){return '<option'+(forn(p.fornecimento)===f?' selected':'')+'>'+f+'</option>'}).join('')+'</select></td><td class="n">'+(p.precoLiquido!==null?money(p.precoLiquido):'—')+'</td></tr>'}).join(''):'<tr><td colspan="4" class="empty">Nenhuma peça neste orçamento.</td></tr>')+'</tbody></table></div>';
+ var sv=serv.length?'<ul style="margin:6px 0 0;padding-left:20px">'+serv.map(function(s){return '<li>'+esc(s.nome)+' — '+descServ(s)+'</li>'}).join('')+'</ul>':'';
+ var confere=d.totalPecas!==null?'<div class="al '+(d.confereTotal?'ok':'bad')+'">'+(d.confereTotal?'✓ Conferido: a soma das peças lidas ('+money(d.somaPecas)+') bate com o Total Peças do PDF.':'⚠️ A soma das peças lidas ('+money(d.somaPecas)+') NÃO bate com o Total Peças do PDF ('+money(d.totalPecas)+'). Confira antes de salvar.')+'</div>':'';
+ var destino=alvo?'<p>Será juntado à <b>OS '+alvo.id+'</b> · '+esc(alvo.veiculo)+' · '+esc(alvo.placa)+'.</p>':
+  '<p>Nenhuma OS em aberto com a placa <b>'+esc(d.placa||'—')+'</b>. Será criada uma <b>OS nova</b>:</p><div class="fg">'+fld('Origem','<select id="orc_ori">'+opts(ORIGENS,ori)+'</select>')+fld('Nº do sinistro','<input id="orc_sin" value="'+esc(d.sinistro)+'">')+fld('Previsão de entrega *','<input type="date" id="orc_prev" value="'+isoD(new Date(HOJE.getTime()+7*864e5))+'">')+'</div>';
+ showDlg('Orçamento '+(d.numero?'nº '+esc(d.numero)+' ':'')+(d.data?'de '+esc(d.data):''),
+  (avisos.length?avisos.map(function(a){return '<div class="al warn">⚠️ '+esc(a)+'</div>'}).join(''):'')+
+  '<div class="info">'+[['Veículo',esc(d.titulo||'—')],['Placa',esc(d.placa||'—')],['Cor',esc(d.cor||'—')],['Cliente',esc(d.cliente||'—')],['Telefone',esc(d.telefone||'—')],['Total',d.totalGeral!==null?money(d.totalGeral):'—']].map(function(x){return '<div><small>'+x[0]+'</small><b>'+x[1]+'</b></div>'}).join('')+'</div>'+
+  destino+'<h3 class="mt" style="margin-bottom:6px">Peças ('+pecas.length+')</h3><p class="sm mu" style="margin-top:0">Confira o fornecimento de cada peça. Você pode mudar depois na ficha da OS.</p>'+tab+confere+
+  (serv.length?'<h3 class="mt" style="margin-bottom:0">Reparo e pintura, sem peça ('+serv.length+')</h3>'+sv+'<p class="sm mu">Entram nas solicitações da OS, para o pátio ver.</p>':''),
+  '<button class="btn p" id="orc_b" onclick="aplicarOrcamento('+(alvo?alvo.id:0)+')">'+(alvo?'Juntar à OS '+alvo.id:'Criar OS com este orçamento')+'</button>');
+}
+function descServ(s){var p=[];if(s.horasReparo)p.push('reparação '+String(s.horasReparo).replace('.',',')+' h');if(s.horasPintura)p.push('pintura '+String(s.horasPintura).replace('.',',')+' h');if(s.horasRI)p.push('remoção e instalação '+String(s.horasRI).replace('.',',')+' h');return p.length?p.join(', '):'serviço'}
+function aplicarOrcamento(osId){
+ var d=ORC_LIDO;if(!d)return;
+ var pecas=d.itens.filter(function(i){return i.troca||i.fornecimento}),serv=d.itens.filter(function(i){return !(i.troca||i.fornecimento)});
+ var escolha={};document.querySelectorAll('.orc-forn').forEach(function(s){escolha[s.dataset.k]=s.value});
+ var o=osId?getOS(osId):null,nova=!o;
+ if(nova){
+  if(!need(['orc_prev']))return;if(!d.placa)return toast('O PDF não traz a placa. Crie a OS em “+ Novo veículo” e importe o orçamento dentro dela.',1);
+  var id=(OS.length?Math.max.apply(null,OS.map(function(x){return x.id})):1000)+1,cli=d.cliente||'Cliente não informado';
+  o=mkOS({id:id,cliente:cli,tel:d.telefone||'',veiculo:d.titulo||'Veículo',placa:d.placa,cor:d.cor||'—',origem:val('orc_ori'),sinistro:val('orc_sin'),etapa:0,cobrado:0,recebido:0,mo:0,entrada:new Date(HOJE),previsao:parseD(val('orc_prev')),desdeEtapa:new Date(HOJE),sol:[],obs:''});
+  o.hist=[{dt:new Date(),quem:quem(),txt:'Veículo recebido na oficina (OS criada pelo orçamento do Cilia)'}];OS.push(o);
+  if(d.cliente&&!CLIENTES.some(function(c){return c.nome.toLowerCase()===cli.toLowerCase()}))CLIENTES.push({nome:cli,tel:d.telefone||'—',email:d.email||'—',cidade:'—',desde:new Date(HOJE)});
+ }
+ var norm=function(t){return String(t||'').trim().toUpperCase()};
+ var jaTem=function(p){return o.pecas.some(function(x){return x.orc&&(p.codigo?x.cod===p.codigo:norm(x.nome)===norm(p.nome))})}; // sem código: compara pelo nome
+ var novas=0,repetidas=0;
+ pecas.forEach(function(p,k){if(jaTem(p)){repetidas++;return}
+  o.pecas.push({cod:p.codigo||'—',nome:p.nome,qtd:p.qtd||1,custo:0,preco:p.precoLiquido||0,origem:escolha[k]||'Oficina',orc:true,chegou:false,chegouEm:null});novas++});
+ serv.forEach(function(s){var t=s.nome+' — '+descServ(s);if(o.sol.indexOf(t)<0)o.sol.push(t)});
+ o.orcNum=d.numero||o.orcNum||'';o.orcData=d.data||o.orcData||'';
+ o.orc={totalPecas:d.totalPecas,totalMO:d.totalMO,totalGeral:d.totalGeral,horasMO:d.horasMO,maoDeObra:d.maoDeObra};
+ if(!o.cobrado&&d.totalGeral)o.cobrado=d.totalGeral;
+ if(!o.mo&&d.totalMO)o.mo=d.totalMO;
+ o.hist.push({dt:new Date(),quem:quem(),txt:'Orçamento Cilia nº '+(d.numero||'?')+' importado: '+plural(novas,'peça','peças')+(repetidas?' ('+repetidas+' já existiam)':'')+', '+plural(serv.length,'serviço de reparo/pintura','serviços de reparo/pintura')});
+ logA('📄','Orçamento '+(d.numero||'')+' importado na OS '+o.id);
+ ORC_LIDO=null;closeDlg();refresh();if(nova)openOS(o.id);
+ toast((nova?'OS '+o.id+' criada · ':'')+plural(novas,'peça importada','peças importadas')+(repetidas?' · '+repetidas+' já existiam':''));
+}
+
 // chama a função de servidor (Supabase Edge Function "admin")
 function chamarServidor(corpo){
  return sb.functions.invoke('admin',{body:corpo}).then(function(r){
@@ -1080,7 +1186,7 @@ function reviver(t){return JSON.parse(JSON.stringify(t||{}),function(k,v){return
 function aplicar(op,rest){
  op=reviver(op);rest=reviver(rest);
  var osFin=rest.osFin||{},estC=rest.estoqueCusto||{},func=rest.FUNC||null;
- OS=(op.OS||[]).map(function(o){var f=osFin[o.id]||{},pc=f.pecasCusto||[];o.cobrado=f.cobrado||0;o.recebido=f.recebido||0;o.mo=f.mo||0;o.custos=f.custos||[];o.pecas=(o.pecas||[]).map(function(p,i){p.custo=pc[i]||0;return p});o.fotos={entrada:[],execucao:[],final:[]};o.hist=o.hist||[];o.tempos=o.tempos||[];o.sol=o.sol||[];return o});
+ OS=(op.OS||[]).map(function(o){var f=osFin[o.id]||{},pc=f.pecasCusto||[],pp=f.pecasPreco||[];o.cobrado=f.cobrado||0;o.recebido=f.recebido||0;o.mo=f.mo||0;o.custos=f.custos||[];o.orc=f.orc||null;o.pecas=(o.pecas||[]).map(function(p,i){p.custo=pc[i]||0;p.preco=pp[i]||0;return p});o.fotos={entrada:[],execucao:[],final:[]};o.hist=o.hist||[];o.tempos=o.tempos||[];o.sol=o.sol||[];return o});
  ESTOQUE=(op.ESTOQUE||[]).map(function(p){p.custo=estC[p.cod]||0;return p});
  MOVS=op.MOVS||[];CLIENTES=op.CLIENTES||[];AVAL=op.AVAL||[];AGENDA=op.AGENDA||[];
  EMPRESA=Object.assign({nome:'Impacto e Cia',cnpj:'',endereco:'',cidade:''},op.EMPRESA||{});
@@ -1091,9 +1197,9 @@ function aplicar(op,rest){
 function separar(){
  var osFin={},estC={};
  var op={
-  OS:OS.map(function(o){osFin[o.id]={cobrado:o.cobrado||0,recebido:o.recebido||0,mo:o.mo||0,custos:o.custos||[],pecasCusto:(o.pecas||[]).map(function(p){return p.custo||0})};
+  OS:OS.map(function(o){osFin[o.id]={cobrado:o.cobrado||0,recebido:o.recebido||0,mo:o.mo||0,custos:o.custos||[],pecasCusto:(o.pecas||[]).map(function(p){return p.custo||0}),pecasPreco:(o.pecas||[]).map(function(p){return p.preco||0}),orc:o.orc||null};
    var c={};Object.keys(o).forEach(function(k){if(['cobrado','recebido','mo','custos','fotos'].indexOf(k)<0)c[k]=o[k]});
-   c.pecas=(o.pecas||[]).map(function(p){return {cod:p.cod,nome:p.nome,qtd:p.qtd,origem:p.origem}});return c}),
+   c.pecas=(o.pecas||[]).map(function(p){var x={cod:p.cod,nome:p.nome,qtd:p.qtd,origem:p.origem};if(p.orc)x.orc=true;if(p.chegou!==undefined){x.chegou=!!p.chegou;x.chegouEm=p.chegouEm||null}return x});delete c.orc;return c}),
   ESTOQUE:ESTOQUE.map(function(p){estC[p.cod]=p.custo||0;var c=Object.assign({},p);delete c.custo;return c}),
   FUNC:FUNC.map(function(f){return {id:f.id,nome:f.nome,cargo:f.cargo,situ:f.situ}}),
   MOVS:MOVS,CLIENTES:CLIENTES,AVAL:AVAL,AGENDA:AGENDA,EMPRESA:EMPRESA};
@@ -1214,7 +1320,7 @@ function iniciar(sessao){ // sessao: a que acabou de ser criada no login (evita 
  }).catch(function(e){telaLogin(erroAmigavel(e))});
 }
 // Funções do administrador: se alguém sem o papel chamar pelo console, a tela recusa (e o banco também recusa).
-['novoVeiculo','salvarVeiculo','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgReceb','salvarReceb','dlgCusto','salvarCusto','dlgPeca','salvarPeca','dlgMov','salvarMov','baixar','dlgLanc','salvarLanc','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS'].forEach(function(n){
+['novoVeiculo','salvarVeiculo','importarOrcamento','aplicarOrcamento','marcarChegada','mudarDataChegada','mudarFornec','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgReceb','salvarReceb','dlgCusto','salvarCusto','dlgPeca','salvarPeca','dlgMov','salvarMov','baixar','dlgLanc','salvarLanc','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS'].forEach(function(n){
  var f=window[n];if(typeof f!=='function')return;
  window[n]=function(){if(!isAdm()){toast('Somente o administrador geral pode fazer isso.',1);return}return f.apply(this,arguments)};
 });
