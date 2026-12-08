@@ -8,34 +8,51 @@ veículos/OS, estoque, financeiro, clientes, equipe, RH, recibos e relatórios.
 - **Banco, login e regras de acesso:** Supabase (projeto `impacto-e-cia`, São Paulo, plano gratuito).
 - **Backups:** diários e automáticos no repositório **privado** `impacto-e-cia-backups`.
 
-## Logins
-| Login | Acesso |
+## Logins e papéis
+Cada colaborador entra com **o próprio usuário** (ex.: `rafael.souza`) e senha. Há dois papéis:
+
+| Papel | Acesso |
 |---|---|
-| `escritorio` | Tudo, inclusive financeiro, relatórios, senhas e registro de atividades |
-| `patio` | Veículos/OS, estoque, clientes e dashboard, **só consulta**, sem nenhum dado financeiro |
+| **Administrador geral** | Tudo: OS, clientes, estoque, financeiro, RH, recibos, relatórios, usuários e registro de atividades |
+| **Pátio** | Só os dados técnicos dos carros (placa, modelo, cor, etapa, prazo, serviços e peças) e as tarefas. Nunca vê cliente, telefone, valores, custos, estoque nem finanças |
+
+Cada funcionário do pátio tem uma ou mais **funções** (Funileiro, Preparador, Pintor, Polidor, Montador,
+Eletricista, Lavador; o administrador cria outras). Na ficha da OS, o administrador divide o serviço em
+**partes** e escolhe a função e o **responsável** de cada uma (ou deixa livre: o primeiro da função que pegar vira
+o responsável). O funcionário toca em **Iniciar** e **Concluir** (com observação e fotos). Fica salvo para sempre
+quem fez cada parte, quando começou e quando terminou. Sem internet, o registro fica guardado no celular e é
+enviado quando a conexão voltar (fotos precisam de internet).
 
 As permissões são garantidas **no banco** (regras RLS e funções do Supabase), não só escondendo botões:
-mesmo chamando a API direto, o pátio não recebe dados financeiros e não consegue gravar.
+mesmo chamando a API direto, o pátio não recebe nada além do que está acima.
 
-## Primeira configuração
+### Cadastro e primeiro acesso
+1. Administrador → **Usuários e acesso → + Novo usuário**: nome, usuário, papel e funções.
+2. O sistema mostra uma **senha provisória** (12 caracteres, vale 72 horas) uma única vez. Entregue pessoalmente.
+3. No primeiro acesso o colaborador só vê a tela **Crie sua senha** (12+ caracteres, 3 de: minúscula, maiúscula,
+   número, símbolo; sem o próprio usuário). Até trocar, o banco não entrega nenhum dado.
+4. Esqueceu a senha: o administrador gera outra senha provisória. Saiu da oficina: **Desativar** (o acesso para na
+   hora, o nome continua no histórico). 5 senhas erradas seguidas bloqueiam aquele usuário por 15 minutos.
+
+## Primeira configuração (instalação nova)
 1. No painel do Supabase: **Edge Functions → Secrets → `CODIGO_INSTALACAO`** com um código só seu.
-2. Abra o endereço do sistema: ele leva à tela de configuração inicial. Digite o código e crie as
-   senhas do `escritorio` e do `patio` (12+ caracteres, com 3 de: minúscula, maiúscula, número, símbolo).
+2. Abra o endereço do sistema: ele leva à tela de configuração inicial. Digite o código e crie o
+   **administrador geral** (nome, usuário e senha forte). Os demais são cadastrados dentro do sistema.
 3. Em **Authentication → Sign In / Providers**, desligue **"Allow new users to sign up"**.
 
 ## Instalar como app (celular e computador)
 Abra o endereço no Chrome (Android/PC) ou Safari (iPhone) → **Instalar app** / **Adicionar à tela inicial**.
 
-## Esqueceu a senha
-- do `patio`: entre como `escritorio` → **Acesso e equipe** → Trocar senhas.
-- do `escritorio`: painel do Supabase → **Authentication → Users** → `escritorio@impacto-e-cia.example.com`
-  → **Reset password** não envia e-mail para esse endereço técnico; use **"…" → Update password** (ou peça ao responsável técnico).
+## Esqueceu a senha do administrador
+Se houver outro administrador, ele gera uma senha provisória. Se for o único: painel do Supabase →
+**Authentication → Users** → `<usuario>@impacto-e-cia.example.com` → **"…" → Update password**.
 
 ## Estrutura
 ```
 site/                      telas (HTML/JS puro) + supabase-js em vendor/ + config.js (URL e chave PÚBLICA)
 supabase/migrations/       tabelas, regras de acesso (RLS) e funções do banco
-supabase/functions/admin/  função de servidor: instalação e troca de senhas (usa a chave secreta do Supabase)
+supabase/functions/admin/  função de servidor: instalação, login por usuário, senhas e cadastro (usa a chave secreta)
+testes/                    teste das telas com um Supabase falso (python3 testes/teste_telas.py)
 ```
 A chave em `site/config.js` é a **publishable** (feita para o navegador). A chave secreta nunca fica no código.
 

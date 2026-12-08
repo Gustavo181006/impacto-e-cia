@@ -13,6 +13,19 @@ export function validarSenhaForte(senha: unknown, login = ''): string | null {
   return null;
 }
 
+// senha provisória aleatória de 12 caracteres (sem letras parecidas como l/1 e O/0), com os 4 tipos
+const GRUPOS = ['abcdefghijkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '#$%&*+-=?@'];
+function sortear(n: number): number {
+  const limite = Math.floor(0x100000000 / n) * n, b = new Uint32Array(1);
+  for (;;) { crypto.getRandomValues(b); if (b[0] < limite) return b[0] % n; }
+}
+export function gerarSenhaProvisoria(): string {
+  const todos = GRUPOS.join(''), c = GRUPOS.map((g) => g[sortear(g.length)]);
+  while (c.length < 12) c.push(todos[sortear(todos.length)]);
+  for (let i = c.length - 1; i > 0; i--) { const j = sortear(i + 1); [c[i], c[j]] = [c[j], c[i]]; }
+  return c.join('');
+}
+
 // comparação em tempo constante (o código de instalação não vaza pelo tempo de resposta)
 export function iguaisSeguro(a: string, b: string): boolean {
   const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);

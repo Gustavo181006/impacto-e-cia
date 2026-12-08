@@ -35,19 +35,16 @@ legend{font-weight:700;padding:0 6px}
 <main class="wa">
   <div class="caixa" id="caixa">
     <form class="wa-card wa-form" id="f" autocomplete="off">
-      <h2>Defina as senhas de acesso</h2>
-      <p class="wa-sm wa-mut" style="margin:0">Primeira execução: o sistema não tem nenhuma senha padrão. Crie aqui as senhas dos dois logins. O <b>código de instalação</b> é o que você definiu no painel do Supabase (Edge Functions → Secrets → <code>CODIGO_INSTALACAO</code>) e só vale até esta configuração ser concluída.</p>
+      <h2>Crie o administrador geral</h2>
+      <p class="wa-sm wa-mut" style="margin:0">Primeira execução: o sistema não tem nenhuma senha padrão. Crie aqui o login do <b>administrador geral</b> (acesso total). Os demais colaboradores são cadastrados depois, dentro do sistema, em <b>Usuários e acesso</b>. O <b>código de instalação</b> é o que você definiu no painel do Supabase (Edge Functions → Secrets → <code>CODIGO_INSTALACAO</code>) e só vale até esta configuração ser concluída.</p>
       <div id="msg"></div>
       <label class="wa-f">Código de instalação<input id="codigo" required autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-      <fieldset><legend>👔 Login <code>escritorio</code> (acesso total)</legend>
+      <fieldset><legend>👔 Administrador geral</legend>
+        <label class="wa-f">Seu nome<input id="nome" required maxlength="80" autocomplete="name"></label>
+        <label class="wa-f">Usuário (para entrar)<input id="usuario" required maxlength="30" autocapitalize="none" spellcheck="false" autocomplete="username" placeholder="ex.: gustavo"></label>
         <label class="wa-f">Senha<input id="se" type="password" autocomplete="new-password" required></label>
         <label class="wa-f">Repita a senha<input id="se2" type="password" autocomplete="new-password" required></label>
         <ul class="regra" id="re"></ul>
-      </fieldset>
-      <fieldset><legend>🧰 Login <code>patio</code> (colaboradores)</legend>
-        <label class="wa-f">Senha<input id="sp" type="password" autocomplete="new-password" required></label>
-        <label class="wa-f">Repita a senha<input id="sp2" type="password" autocomplete="new-password" required></label>
-        <ul class="regra" id="rp"></ul>
       </fieldset>
       <div class="wa-salvar"><button class="wa-btn p" type="submit">Concluir configuração</button></div>
     </form>
@@ -68,25 +65,24 @@ legend{font-weight:700;padding:0 6px}
   function mostrar(id, senha, login) {
     $(id).innerHTML = regras(senha, login).map(function (r) { return '<li class="' + (r[0] ? 'ok' : '') + '">' + (r[0] ? '✓ ' : '• ') + r[1] + '</li>'; }).join('');
   }
-  $('se').addEventListener('input', function () { mostrar('re', this.value, 'escritorio'); });
-  $('sp').addEventListener('input', function () { mostrar('rp', this.value, 'patio'); });
-  mostrar('re', '', 'escritorio'); mostrar('rp', '', 'patio');
+  function atualizar() { mostrar('re', $('se').value, ($('usuario').value || '').trim().toLowerCase() || 'admin'); }
+  $('se').addEventListener('input', atualizar); $('usuario').addEventListener('input', function () { this.value = this.value.toLowerCase(); atualizar(); });
+  atualizar();
   function aviso(t, tipo) { $('msg').innerHTML = '<div class="wa-aviso ' + (tipo || 'bad') + '">' + t + '</div>'; }
   function servidor(corpo) {
     return fetch(window.CONFIG.url + '/functions/v1/admin', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.CONFIG.chave }, body: JSON.stringify(corpo) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); });
   }
   servidor({ acao: 'estado' }).then(function (x) { var d = x.j;
-    if (d.configurado) $('caixa').innerHTML = '<div class="wa-card wa-form"><h2>Sistema já configurado</h2><p>As senhas já foram definidas. Para trocá-las, entre com o login <b>escritorio</b> e use o menu Acesso e equipe.</p><div class="wa-acoes"><a class="wa-btn p" href="../sistema/">Abrir o sistema</a></div></div>';
+    if (d.configurado) $('caixa').innerHTML = '<div class="wa-card wa-form"><h2>Sistema já configurado</h2><p>O administrador geral já foi criado. Para cadastrar colaboradores ou trocar senhas, entre no sistema e use o menu <b>Usuários e acesso</b>.</p><div class="wa-acoes"><a class="wa-btn p" href="../sistema/">Abrir o sistema</a></div></div>';
   }).catch(function () { aviso('Sem conexão com o servidor. Verifique a internet.'); });
   $('f').addEventListener('submit', function (ev) {
     ev.preventDefault();
-    if ($('se').value !== $('se2').value) return aviso('As senhas do escritório não conferem.');
-    if ($('sp').value !== $('sp2').value) return aviso('As senhas do pátio não conferem.');
-    servidor({ acao: 'instalar', codigo: $('codigo').value.trim(), senha_escritorio: $('se').value, senha_patio: $('sp').value })
+    if ($('se').value !== $('se2').value) return aviso('As senhas não conferem.');
+    servidor({ acao: 'instalar', codigo: $('codigo').value.trim(), nome: $('nome').value.trim(), usuario: $('usuario').value.trim().toLowerCase(), senha: $('se').value })
       .then(function (x) {
         if (!x.ok) return aviso(String(x.j.erro || 'Não foi possível concluir.').replace(/[<>&]/g, ''));
-        $('caixa').innerHTML = '<div class="wa-card wa-form"><h2>✅ Configuração concluída</h2><p>Guarde as senhas em local seguro. Próximo passo: entre como <b>escritorio</b> e cadastre os colaboradores no menu Acesso e equipe.</p><div class="wa-acoes"><a class="wa-btn p" href="../sistema/">Abrir o sistema Impacto e Cia</a></div></div>';
+        $('caixa').innerHTML = '<div class="wa-card wa-form"><h2>✅ Configuração concluída</h2><p>Guarde a sua senha em local seguro. Próximo passo: entre com o seu usuário e cadastre os colaboradores em <b>Usuários e acesso</b>.</p><div class="wa-acoes"><a class="wa-btn p" href="../sistema/">Abrir o sistema Impacto e Cia</a></div></div>';
       })
       .catch(function () { aviso('Sem conexão com o servidor. Verifique a internet.'); });
   });

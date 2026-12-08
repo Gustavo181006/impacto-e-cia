@@ -6,14 +6,19 @@ Projeto Supabase: `zztdgqxoafxkegabtdgx` (sa-east-1). Backups: repositório priv
 ## Regras que não podem ser quebradas
 - Nenhuma senha, chave secreta (secret/service_role) ou dado da oficina neste repositório (ele é PÚBLICO).
   Só a chave publishable em `site/config.js`.
-- Permissões no BANCO: o perfil vem de `app_metadata.perfil` ('escritorio' | 'patio'), lido por `public.meu_perfil()`.
-  Toda tabela nova: RLS ligado + políticas por perfil. Gravação do sistema só pela função `salvar_sistema`,
-  que remove chaves financeiras do documento operacional (`public.sem_financeiro`).
-- O pátio nunca recebe dados financeiros, nem chamando a API direto. Teste isso a cada mudança.
+- Permissões no BANCO: o papel ('admin' | 'patio') vem da tabela `public.usuarios`, lido por `public.meu_papel()`
+  (nulo se o usuário estiver desativado ou ainda não trocou a senha provisória). Toda tabela nova: RLS ligado +
+  políticas por papel. Escrita do pátio só por funções (`pegar_tarefa`, `iniciar_tarefa`, `concluir_tarefa`).
+- O pátio nunca recebe cliente, telefone, sinistro, valores, custos, estoque ou finanças, nem chamando a API direto.
+  Ele só lê `os_patio` (lista FECHADA de campos copiada por `privado.sincronizar_os_patio` dentro de `salvar_sistema`),
+  `os_tarefas`, `os_tarefa_eventos`, `funcoes` e `equipe()`. Teste isso a cada mudança.
+- Usuários só pela Edge Function `admin` (criar_usuario, redefinir_senha, alterar_usuario); login por `entrar`
+  (bloqueio após 5 erros). Sempre deve existir um administrador ativo.
 - Rodapé "Desenvolvido por Gustavo Ferreira" em todas as telas.
 - WhatsApp só pela Cloud API oficial da Meta. Não dizer que algo funciona sem testar.
 
 ## Dados
-`sistema_doc`: duas linhas, `operacional` (escritório e pátio leem) e `restrito` (só escritório), com `versao`
-para controle de conflito. `colaboradores`, `auditoria` (só escritório lê; escrita por funções).
+`sistema_doc`: duas linhas, `operacional` e `restrito`, só o administrador lê; `versao` para controle de conflito.
+`usuarios`, `funcoes`, `usuario_funcoes`; `os_patio` (visão técnica das OS); `os_tarefas` + `os_tarefa_eventos`
+(quem fez cada parte, só acrescenta); fotos no Storage privado `fotos-os/<os>/<tarefa>/`; `auditoria` (só admin lê).
 Mudanças de esquema: novo arquivo em `supabase/migrations/` + aplicar no projeto.
