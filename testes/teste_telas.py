@@ -264,6 +264,20 @@ with sync_playwright() as pw:
     pg.evaluate("relT='func';nav('rel')"); pg.wait_for_timeout(200)
     checar('Serviços por funcionário' in pg.inner_text('#view'), 'relatório Serviços por funcionário abre')
     pg.screenshot(path=f'{OUT}/3-admin-usuarios.png')
+    # formulário na página não pode ser apagado pela atualização automática
+    pg.evaluate("nav('recibos')"); pg.wait_for_selector('#rc_nome')
+    pg.fill('#rc_nome', 'Fulano Recibo'); pg.fill('#rc_bruto', '150,00'); pg.focus('#rc_ref')
+    TAR.append({'id': 990, 'os_id': 1001, 'ordem': 9, 'descricao': 'Mudança de outro aparelho', 'funcao_id': 4, 'responsavel': None, 'situacao': 'pendente', 'iniciada_em': None,
+                'concluida_em': None, 'concluida_por': None, 'observacao': None, 'fotos': [], 'criado_em': agora(), 'criado_por': 'u-adm'})
+    pg.evaluate("conferirVersao()"); pg.wait_for_timeout(1500)
+    checar(pg.input_value('#rc_nome') == 'Fulano Recibo' and pg.input_value('#rc_bruto') == '150,00', 'recibo em preenchimento NÃO é apagado pela atualização automática')
+    pg.click('body', position={'x': 5, 'y': 5}); pg.evaluate("conferirVersao()"); pg.wait_for_timeout(1200)
+    checar(pg.input_value('#rc_nome') == 'Fulano Recibo', 'mesmo clicando fora do campo, o que foi digitado continua')
+    pg.evaluate("nav('dashboard');openOS(1001)"); pg.wait_for_selector('#mdlBox h2')
+    TAR[-1]['descricao'] = 'Mudança vista na ficha'
+    pg.evaluate("conferirVersao()"); pg.wait_for_timeout(1500)
+    checar('Mudança vista na ficha' in pg.inner_text('#mdlBox'), 'sem ninguém digitando, a tela se atualiza sozinha')
+    TAR.pop(); pg.evaluate("closeModal()")
     checar(not erros, 'admin: nenhum erro de JavaScript ' + (str(erros[:3]) if erros else ''))
     ctx.close()
 
@@ -283,12 +297,13 @@ with sync_playwright() as pw:
 
     print('== Pátio no celular (pintor) ==')
     ctx, pg, erros = nova_pagina(390, 844)
+    n_antes = len(CHAMADAS)
     login(pg, 'rafael.souza', S['pin']); pg.wait_for_selector('.tcard'); pg.wait_for_timeout(300)
     menu = pg.inner_text('#nav')
     checar('Financeiro' not in menu and 'Estoque' not in menu and 'Clientes' not in menu and 'Usuários' not in menu, 'pátio não vê Financeiro, Estoque, Clientes nem Usuários')
     corpo = pg.inner_text('body')
     checar('Cliente Secreto' not in corpo and '33999990000' not in corpo and 'R$' not in corpo, 'nenhum nome de cliente, telefone ou valor na tela do pátio')
-    checar(not any(c[1].endswith('/sistema_doc') for c in CHAMADAS[-40:]), 'pátio nem pede os documentos do sistema')
+    checar(not any(c[1].endswith('/sistema_doc') for c in CHAMADAS[n_antes:]), 'pátio nem pede os documentos do sistema')
     checar('TBS6B30' in corpo and 'Pintura da porta' in corpo and 'Atrasado' in corpo, 'cartão com placa, tarefa e aviso de atraso')
     checar('Lavagem final' not in pg.inner_text('#view'), 'tarefa de outra função não aparece como "livre" para o pintor')
     pg.screenshot(path=f'{OUT}/4-patio-minhas-tarefas.png', full_page=True)

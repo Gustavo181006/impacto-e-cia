@@ -356,6 +356,7 @@ function restrito(t){return '<div class="card"><h2>'+t+'</h2><div class="empty">
 var MENU=[['dashboard','📊','Dashboard'],['os','🚗','Veículos / OS'],['estoque','📦','Estoque de peças'],['fin','💰','Financeiro',1],['cli','👥','Clientes'],['atend','⭐','Avaliações',1],['whatsapp','💬','Atendimento WhatsApp'],['mkt','📸','Marketing',1],['equipe','🧑‍🔧','Equipe',1],['rh','📋','RH / DP',1],['recibos','🧾','Recibos',1],['rel','📈','Relatórios',1]];
 function nav(p){var m=menu().find(function(x){return x[0]===p});if(!m||(m[3]&&!isAdm()))p=menu()[0][0];page=p;try{history.replaceState(null,'','#'+p)}catch(e){}render();window.scrollTo(0,0)}
 function render(){
+ EDITANDO=false;
  $('nav').innerHTML=menu().filter(function(m){return !m[3]||isAdm()}).map(function(m){return '<a class="'+(page===m[0]?'on':'')+'" onclick="nav(\''+m[0]+'\')" tabindex="0"><span class="i">'+m[1]+'</span>'+m[2]+(m[0]==='whatsapp'?'<span class="pend" id="waPend"'+(waPend?'':' hidden')+'>'+waPend+'</span>':'')+'</a>'}).join('');
  var n=quem();$('who').innerHTML='<span class="av">'+(isAdm()?'👔':'🧰')+'</span><span>'+esc(n)+'<br><small style="color:#7f93ad">'+(isAdm()?'Administrador geral':'Pátio · '+esc((USUARIO.funcoes||[]).map(nomeF).join(', ')||'sem função'))+'</small></span>';
  $('chipPerfil').innerHTML=(isAdm()?'👔 Administrador geral':'🧰 '+esc(n.split(' ')[0])+' · Pátio');
@@ -860,7 +861,14 @@ function excluirTarefa(id){
  var t=TAR.lista.find(function(x){return x.id===id});if(!t)return;
  showDlg('Excluir tarefa','<p>Excluir “'+esc(t.descricao)+'”? Só é possível porque ela ainda não começou.</p>','<button class="btn p" onclick="rpc(\'excluir_tarefa\',{p_tarefa:'+id+'}).then(function(){closeDlg();toast(\'Tarefa excluída\');return atualizarTarefas()}).catch(function(e){toast(erroAmigavel(e),1)})">Excluir</button>');
 }
-function atualizarTarefas(){var c=isAdm()?carregarTarefas():carregarPatio();return c.then(function(){if(!$('dlg').classList.contains('on'))refreshSemSalvar()}).catch(function(e){toast(erroAmigavel(e),1)})}
+// atualizarTarefas: depois de uma ação da pessoa (salvou algo) → recarrega e redesenha.
+// atualizarTarefasFundo: conferência automática → só redesenha se algo mudou e nunca no meio de um formulário.
+var assinaturaTar='';
+function atualizarTarefas(){EDITANDO=false;return atualizarTarefasFundo()}
+function atualizarTarefasFundo(){var c=isAdm()?carregarTarefas():carregarPatio();return c.then(function(){
+ if($('dlg').classList.contains('on'))return;
+ var a=JSON.stringify([TAR.lista,TAR.equipe,TAR.funcoes,OSP]);if(a===assinaturaTar&&!REDESENHO_PENDENTE)return;
+ assinaturaTar=a;refreshSemSalvar()}).catch(function(e){toast(erroAmigavel(e),1)})}
 
 /* ---------- Pátio ---------- */
 function getOSP(id){return OSP.find(function(o){return o.id===+id})}
@@ -965,7 +973,7 @@ function confirmarConcluir(id){
  var t=TAR.lista.find(function(x){return x.id===id});if(!t)return;var b=$('ct_b');b.disabled=true;b.textContent='Enviando…';var obs=val('ct_obs');
  var envios=FOTOS_SEL.map(function(f){return comprimir(f).then(function(blob){var p=t.os_id+'/'+t.id+'/'+idAleatorio()+'.jpg';
   return sb.storage.from('fotos-os').upload(p,blob,{contentType:'image/jpeg',upsert:false}).then(function(r){if(r.error)throw r.error;return p})})});
- Promise.all(envios).then(function(paths){return acaoTarefa('concluir',id,{obs:obs,fotos:paths})}).then(function(){closeDlg()}).catch(function(e){
+ Promise.all(envios).then(function(paths){return acaoTarefa('concluir',id,{obs:obs,fotos:paths})}).then(function(){closeDlg();refreshSemSalvar()}).catch(function(e){
   b.disabled=false;b.textContent='✅ Concluir tarefa';
   toast(semRede(e)?'Sem internet para enviar as fotos. Tente de novo quando a conexão voltar.':erroAmigavel(e),1);
  });
@@ -1117,7 +1125,7 @@ function carregar(){
 }
 // tempo real: o Supabase avisa quando algo muda; a cada 30 s (e ao voltar para a tela) confere de novo
 var canal=null,tVersao=null,tTar=null;
-function agendarTarefas(){clearTimeout(tTar);tTar=setTimeout(atualizarTarefas,400)}
+function agendarTarefas(){clearTimeout(tTar);tTar=setTimeout(atualizarTarefasFundo,400)}
 function conectarSis(){
  if(canal)return;
  canal=sb.channel('sistema');
@@ -1129,14 +1137,20 @@ function conectarSis(){
 }
 document.addEventListener('visibilitychange',function(){if(!document.hidden)conferirVersao()});
 function conferirVersao(){
+ if(REDESENHO_PENDENTE&&!EDITANDO&&!campoEmFoco()&&!$('dlg').classList.contains('on'))refreshSemSalvar();
  if(!USUARIO||!sb||!perfil)return;
- if(!isAdm()){processarFila();if(!$('dlg').classList.contains('on'))atualizarTarefas();return}
+ if(!isAdm()){processarFila();if(!$('dlg').classList.contains('on'))atualizarTarefasFundo();return}
  if(salvando)return;
  sb.from('sistema_doc').select('versao').eq('chave','operacional').maybeSingle().then(function(r){if(!r.error&&r.data&&r.data.versao>VERSAO)recarregarSilencioso()});
- if(!$('dlg').classList.contains('on'))atualizarTarefas();
+ if(!$('dlg').classList.contains('on'))atualizarTarefasFundo();
 }
 function recarregarSilencioso(){carregar().then(function(){if(!$('dlg').classList.contains('on'))refreshSemSalvar()}).catch(function(){})}
-function refreshSemSalvar(){if(!USUARIO||!perfil)return;var mb=document.querySelector('#mdlBox .mb'),st=mb?$('mdl').scrollTop:0;render();if(curModal){reopen();$('mdl').scrollTop=st}}
+// formulário em preenchimento: qualquer digitação na página ou na ficha aberta marca EDITANDO até a próxima tela
+var EDITANDO=false,REDESENHO_PENDENTE=false;
+function marcarEdicao(e){var t=e.target;if(t&&t.closest&&t.closest('#view,#mdl')&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))EDITANDO=true}
+document.addEventListener('input',marcarEdicao,true);document.addEventListener('change',marcarEdicao,true);
+function campoEmFoco(){var a=document.activeElement;return !!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.closest&&a.closest('#view,#mdl'))}
+function refreshSemSalvar(){if(!USUARIO||!perfil)return;if(EDITANDO||campoEmFoco()){REDESENHO_PENDENTE=true;return}REDESENHO_PENDENTE=false;var mb=document.querySelector('#mdlBox .mb'),st=mb?$('mdl').scrollTop:0;render();if(curModal){reopen();$('mdl').scrollTop=st}}
 function sairDoCanal(){
  if(canal){try{sb.removeChannel(canal)}catch(e){}canal=null}
  if(tVersao){clearInterval(tVersao);tVersao=null}
