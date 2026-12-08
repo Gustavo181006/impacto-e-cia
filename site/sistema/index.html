@@ -680,7 +680,7 @@ function docTexto(x){
 function openDoc(id,keep){var x=DOCS.find(function(y){return y.id===id});curModal={k:'doc',id:id};showModal('📄 '+esc(x.tipo),docTexto(x),'<span class="b '+(x.assinado?'ok':'warn')+'" style="margin-right:auto">'+(x.assinado?'Assinado':'Pendente de assinatura')+'</span>'+(x.assinado?'':'<button class="btn ok" onclick="assinar('+x.id+')">Marcar assinado</button>')+'<button class="btn p" onclick="imprimir(\'docPrint\')">🖨️ Imprimir</button>',false)}
 
 /* ---------- Recibos ---------- */
-var TIPOS_REC=['Salário mensal','Pagamento semanal','Adiantamento','Bônus','Premiação','Horas extras','Pagamento a fornecedor','Comprovante de boleto','Recibo de cliente','Recibo de serviço prestado','Pagamento parcial','Comprovante de quitação'];
+var TIPOS_REC=['Salário mensal','Pagamento semanal','Adiantamento','Bônus','Premiação','Horas extras','13º salário (1ª parcela)','13º salário (2ª parcela)','Pagamento a fornecedor','Comprovante de boleto','Recibo de cliente','Recibo de serviço prestado','Pagamento parcial','Comprovante de quitação'];
 var REC_ENTRADA=['Recibo de cliente','Recibo de serviço prestado','Pagamento parcial','Comprovante de quitação'];
 function extenso(n){
  var u=['','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'],dz=['','','vinte','trinta','quarenta','cinquenta','sessenta','setenta','oitenta','noventa'],c=['','cento','duzentos','trezentos','quatrocentos','quinhentos','seiscentos','setecentos','oitocentos','novecentos'];
