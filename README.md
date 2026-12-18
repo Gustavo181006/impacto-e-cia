@@ -43,6 +43,14 @@ mesmo chamando a API direto, o pátio não recebe nada além do que está acima.
   painel enquanto faltar peça. O pátio vê nome, fornecimento e se chegou; preços ficam só com o administrador.
 - Só o PDF original do Cilia é aceito (foto ou digitalização não tem o texto para ler).
 
+## Recibos
+- **3 por folha A4:** cada recibo ocupa 1/3 da folha (21 × 9,9 cm), com linha tracejada para recortar.
+  Nome e descrição muito longos usam uma letra um pouco menor para caber.
+- **Recibos do dia:** escolha a data e clique em **Imprimir / salvar PDF**. Para um único arquivo PDF, escolha
+  **Salvar como PDF** como impressora, com margens em **Padrão** e escala em **100%**.
+- **Corrigir:** abre o recibo no formulário já preenchido. O número continua o mesmo e a versão anterior fica
+  guardada no próprio recibo (`hist`).
+
 ## Primeira configuração (instalação nova)
 1. No painel do Supabase: **Edge Functions → Secrets → `CODIGO_INSTALACAO`** com um código só seu.
 2. Abra o endereço do sistema: ele leva à tela de configuração inicial. Digite o código e crie o

@@ -196,6 +196,26 @@ tfoot td{font-weight:700;background:var(--card2)}
 .doc .sig div{border-top:1px solid #333;padding-top:6px}
 .doc table td,.doc table th{border-color:#dde4ed;background:none;color:#16202c}
 .doc .big{font:700 26px "Barlow Condensed",Barlow,system-ui,sans-serif;color:#0b1a2e}
+/* recibo compacto: 3 por folha A4. Medidas em cqw (1cqw = 1% da largura do recibo = 2,1 mm no papel),
+   assim a pré-visualização na tela e o papel ficam iguais. */
+.recw{container-type:inline-size;background:#fff;color-scheme:light;position:relative}
+.recprev{border:1px solid #cfd7e2;border-radius:6px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.rec{aspect-ratio:210/99;box-sizing:border-box;padding:2.9cqw 3.3cqw 2cqw;display:flex;flex-direction:column;color:#16202c;font:400 1.9cqw/1.4 Barlow,system-ui,sans-serif;overflow:hidden}
+.rec.longo{font-size:1.66cqw}.rec.longo h3{margin:1cqw 0 .6cqw}
+.rec .rh{display:flex;justify-content:space-between;align-items:flex-end;gap:2cqw;border-bottom:.3cqw solid #1d5fd1;padding-bottom:1cqw}
+.rec .rh b{font:700 3.5cqw/1 "Barlow Condensed",Barlow,system-ui,sans-serif;color:#0b1a2e}
+.rec .rh small{display:block;color:#5b6b80;font-size:1.5cqw;line-height:1.3;margin-top:.5cqw}
+.rec .rn{text-align:right;white-space:nowrap}
+.rec .rv{font:700 4.3cqw/1 "Barlow Condensed",Barlow,system-ui,sans-serif;color:#0b1a2e}
+.rec h3{font:700 2.6cqw/1.1 "Barlow Condensed",Barlow,system-ui,sans-serif;text-align:center;letter-spacing:.05em;margin:1.4cqw 0 .9cqw;color:#16202c}
+.rec p{margin:0}
+.rec .rvals{display:flex;gap:4cqw;justify-content:center;margin-top:1cqw;padding:.5cqw 0;border-top:1px solid #dde4ed;border-bottom:1px solid #dde4ed;font-variant-numeric:tabular-nums}
+.rec .rdata{text-align:right;margin-top:.8cqw}
+.rec .sig{display:grid;grid-template-columns:1fr 1fr;gap:7cqw;margin-top:auto;padding-top:3.8cqw;text-align:center;font-size:1.65cqw;line-height:1.3}
+.rec .sig div{border-top:1px solid #333;padding-top:.5cqw;min-width:0}.rec .sig .sn{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec .credito{color:#9aa5b4;font:400 1.2cqw/1.2 Barlow,system-ui,sans-serif;text-align:center;margin-top:.7cqw;padding:0}
+.recedit{background:var(--pri2);color:var(--pri);border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:600;margin-bottom:12px}
+#impRec{display:none}
 /* marketing */
 .tpls{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
 .tpl{aspect-ratio:1;border-radius:14px;padding:16px;color:#fff;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:0;text-align:left;box-shadow:var(--sh);position:relative;overflow:hidden}
@@ -220,6 +240,15 @@ label.btn input[hidden]{display:none}
  .print-area,.print-area *{visibility:visible!important}
  .print-area{position:absolute;left:0;top:0;width:100%;border:0!important}
  .ovl{position:static;background:none}
+ /* recibos: só as folhas, 3 recibos de 99 mm por folha A4, sem páginas em branco */
+ html:has(body.imp-rec),body.imp-rec{background:#fff!important;margin:0!important;padding:0!important}
+ body.imp-rec>*:not(#impRec){display:none!important}
+ body.imp-rec #impRec{display:block}
+ body.imp-rec #impRec,body.imp-rec #impRec *{visibility:visible!important}
+ .folha{width:210mm;height:297mm;overflow:hidden;break-after:page;page-break-after:always}
+ .folha:last-child{break-after:auto;page-break-after:auto}
+ .folha .recw{width:210mm}
+ .folha .recw+.recw::before{content:"";position:absolute;left:0;right:0;top:0;border-top:1px dashed #9aa5b4}
 }
 </style>
 </head>
@@ -376,7 +405,7 @@ function closeDlg(){$('dlg').classList.remove('on')}
 var tT;function toast(m,err){var t=$('toast');t.textContent=(err?'⚠️ ':'✅ ')+m;t.className='toast on'+(err?' err':'');clearTimeout(tT);tT=setTimeout(function(){t.className='toast'+(err?' err':'')},2600)}
 function need(ids){for(var i=0;i<ids.length;i++){if(!val(ids[i])){var e=$(ids[i]);if(e)e.focus();toast('Preencha os campos obrigatórios',1);return false}}return true}
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){if($('dlg').classList.contains('on'))closeDlg();else if($('mdl').classList.contains('on'))closeModal()}if(e.key==='Enter'&&e.target.getAttribute&&e.target.getAttribute('role')==='button')e.target.click()});
-function imprimir(id){document.querySelectorAll('.print-area').forEach(function(x){x.classList.remove('print-area')});var el=$(id);if(!el)return;el.classList.add('print-area');try{window.print()}catch(e){}toast('Documento enviado para impressão (se nada abrir, use Ctrl+P fora do visualizador)')}
+function imprimir(id){var pg=$('pgRec');if(pg)pg.textContent='';document.querySelectorAll('.print-area').forEach(function(x){x.classList.remove('print-area')});var el=$(id);if(!el)return;el.classList.add('print-area');try{window.print()}catch(e){}toast('Documento enviado para impressão (se nada abrir, use Ctrl+P fora do visualizador)')}
 function copiar(id){var t=$(id).value||$(id).textContent;try{navigator.clipboard.writeText(t).then(function(){toast('Texto copiado')},function(){toast('Selecione o texto e copie manualmente',1)})}catch(e){toast('Selecione o texto e copie manualmente',1)}}
 
 /* ================= Páginas ================= */
@@ -689,24 +718,64 @@ function extenso(n){
  var cents=Math.round(n*100),rs=Math.floor(cents/100),cs=cents%100,out='';
  if(rs)out=inteiro(rs)+(rs===1?' real':(rs%1e6===0?' de reais':' reais'));if(cs)out+=(out?' e ':'')+inteiro(cs)+(cs===1?' centavo':' centavos');return out||'zero real';
 }
+var recDia=null,recEdit=null,CAMPOS_REC=['tipo','nome','ref','bruto','desc','forma','data'];
+function nRec(n){return String(n).padStart(4,'0')}
+function numBR(v){return (+v||0).toFixed(2).replace('.',',')}
 PG.recibos=function(){
- var h=head('Recibos','Gere recibos e comprovantes profissionais prontos para imprimir.');
+ var h=head('Recibos','Gere recibos e comprovantes prontos para imprimir: 3 recibos por folha A4.');
+ var e=recEdit?RECIBOS.find(function(x){return x.n===recEdit}):null;if(!e)recEdit=null;
+ var dia=recDia||HOJE,doDia=recibosDoDia(dia);
  h+='<div class="card" style="margin-bottom:16px"><h2>Dados da empresa nos documentos</h2><div class="fg">'+fld('Nome','<input id="em_nome" value="'+esc(EMPRESA.nome)+'">')+fld('CNPJ','<input id="em_cnpj" value="'+esc(EMPRESA.cnpj)+'">')+fld('Endereço','<input id="em_end" value="'+esc(EMPRESA.endereco)+'">')+fld('Cidade/UF','<input id="em_cid" value="'+esc(EMPRESA.cidade)+'">')+'</div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="salvarEmpresa()">Salvar dados da empresa</button></div></div>';
- h+='<div class="grid g12"><div class="card"><h2>Dados do recibo</h2><div class="fg">'+fld('Tipo','<select id="rc_tipo">'+opts(TIPOS_REC)+'</select>',1)+fld('Nome (funcionário, cliente ou fornecedor) *','<input id="rc_nome" list="dlRec">',1)+'<datalist id="dlRec">'+FUNC.map(function(f){return '<option value="'+esc(f.nome)+'">'}).concat(CLIENTES.map(function(c){return '<option value="'+esc(c.nome)+'">'})).join('')+'</datalist>'+fld('Referente a','<input id="rc_ref" placeholder="Ex.: salário do mês / OS 1001">',1)+fld('Valor bruto (R$) *','<input id="rc_bruto" inputmode="decimal">')+fld('Descontos (R$)','<input id="rc_desc" inputmode="decimal" value="0">')+fld('Forma de pagamento','<select id="rc_forma">'+opts(FORMAS,'PIX')+'</select>')+fld('Data','<input type="date" id="rc_data" value="'+isoD(HOJE)+'">')+'</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn p" onclick="gerarRecibo()">Gerar recibo</button></div>'+
- '<h3 class="mt">Emitidos recentemente</h3>'+RECIBOS.slice().reverse().map(function(r){return '<div class="act" style="align-items:center"><span>🧾</span><span>Nº '+String(r.n).padStart(4,'0')+' · '+esc(r.tipo)+'<br><span class="sm mu">'+esc(r.nome)+' · '+fd(r.data)+'</span></span><span class="sp"></span><b class="nw">'+brl(r.bruto-r.desc)+'</b><button class="btn sm" onclick="lastRecibo='+r.n+';render()">Ver</button></div>'}).join('')+'</div>';
+ h+='<div class="grid g12"><div class="card"><h2>'+(e?'Corrigir recibo nº '+nRec(e.n):'Dados do recibo')+'</h2>'+(e?'<div class="recedit">✏️ Corrigindo o recibo nº '+nRec(e.n)+'. O número continua o mesmo; ao salvar, a versão anterior fica guardada no histórico.</div>':'')+
+ '<div class="fg">'+fld('Tipo','<select id="rc_tipo">'+opts(TIPOS_REC,e&&e.tipo)+'</select>',1)+fld('Nome (funcionário, cliente ou fornecedor) *','<input id="rc_nome" list="dlRec" maxlength="80" value="'+(e?esc(e.nome):'')+'">',1)+'<datalist id="dlRec">'+FUNC.map(function(f){return '<option value="'+esc(f.nome)+'">'}).concat(CLIENTES.map(function(c){return '<option value="'+esc(c.nome)+'">'})).join('')+'</datalist>'+fld('Referente a','<input id="rc_ref" maxlength="140" placeholder="Ex.: salário do mês / OS 1001" value="'+(e?esc(e.ref):'')+'">',1)+fld('Valor bruto (R$) *','<input id="rc_bruto" inputmode="decimal" value="'+(e?numBR(e.bruto):'')+'">')+fld('Descontos (R$)','<input id="rc_desc" inputmode="decimal" value="'+(e?numBR(e.desc):'0')+'">')+fld('Forma de pagamento','<select id="rc_forma">'+opts(FORMAS,e?e.forma:'PIX')+'</select>')+fld('Data','<input type="date" id="rc_data" value="'+isoD(e&&e.data||HOJE)+'">')+'</div>'+
+ '<div class="row" style="justify-content:flex-end;margin-top:12px">'+(e?'<button class="btn" onclick="cancelarCorrecao()">Cancelar correção</button><button class="btn p" onclick="salvarCorrecaoRecibo()">Salvar correção</button>':'<button class="btn p" onclick="gerarRecibo()">Gerar recibo</button>')+'</div>'+
+ '<h3 class="mt">Emitidos recentemente</h3>'+(RECIBOS.length?RECIBOS.slice(-20).reverse().map(linhaRecibo).join('')+(RECIBOS.length>20?'<p class="sm mu">Para recibos mais antigos, escolha o dia em “Recibos do dia”.</p>':''):'<div class="empty">Nenhum recibo emitido.</div>')+'</div>';
  var r=RECIBOS.find(function(x){return x.n===lastRecibo});
- h+='<div class="card"><h2>Pré-visualização '+(r?'<button class="btn sm p" onclick="imprimir(\'recPrint\')">🖨️ Imprimir</button>':'')+'</h2>'+(r?reciboDoc(r):'<div class="empty">Preencha o formulário e clique em “Gerar recibo”.</div>')+'</div></div>';
+ h+='<div style="display:flex;flex-direction:column;gap:16px;min-width:0"><div class="card"><h2>Pré-visualização '+(r?'<span class="row"><button class="btn sm" onclick="corrigirRecibo('+r.n+')">✏️ Corrigir</button><button class="btn sm p" onclick="imprimirRecibo('+r.n+')">🖨️ Imprimir</button></span>':'')+'</h2>'+(r?'<div class="recw recprev">'+reciboDoc(r)+'</div><p class="sm mu" style="margin-top:8px">Tamanho real: 1/3 de folha A4 (21 × 9,9 cm).</p>':'<div class="empty">Preencha o formulário e clique em “Gerar recibo”.</div>')+'</div>'+
+ '<div class="card"><h2>Recibos do dia</h2><div class="row"><input type="date" id="rc_dia" value="'+isoD(dia)+'" onchange="recDia=parseD(this.value);render()" style="max-width:190px"><span class="sp"></span><button class="btn p" onclick="imprimirDia()"'+(doDia.length?'':' disabled')+'>🖨️ Imprimir / salvar PDF ('+doDia.length+')</button></div>'+
+ '<p class="sm mu" style="margin:10px 0 6px">'+(doDia.length?plural(doDia.length,'recibo','recibos')+' em '+plural(Math.ceil(doDia.length/3),'folha','folhas')+' A4. ':'')+'Para salvar tudo em um arquivo PDF, escolha “Salvar como PDF” como impressora na janela que abrir. Deixe as margens em “Padrão” e a escala em 100%.</p>'+
+ (doDia.length?doDia.map(linhaRecibo).join(''):'<div class="empty">Nenhum recibo com a data '+fd(dia)+'.</div>')+'</div></div></div>';
  return h;
 };
+function linhaRecibo(r){return '<div class="act" style="align-items:center"><span>🧾</span><span style="flex:1;min-width:0">Nº '+nRec(r.n)+' · '+esc(r.tipo)+(r.corrigido?' <span class="b warn">corrigido</span>':'')+'<br><span class="sm mu">'+esc(r.nome)+' · '+fd(r.data)+' · </span><b class="sm nw">'+brl(r.bruto-r.desc)+'</b></span><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" onclick="lastRecibo='+r.n+';render()">Ver</button><button class="btn sm" onclick="corrigirRecibo('+r.n+')">Corrigir</button></span></div>'}
 function dadosEmpresa(){return [EMPRESA.cnpj?'CNPJ '+EMPRESA.cnpj:'',EMPRESA.endereco,EMPRESA.cidade].filter(Boolean).join(' · ')||'Preencha CNPJ e endereço em Recibos → Dados da empresa'}
 function salvarEmpresa(){EMPRESA={nome:val('em_nome')||'Impacto e Cia',cnpj:val('em_cnpj'),endereco:val('em_end'),cidade:val('em_cid')};refresh();toast('Dados da empresa salvos')}
 function reciboDoc(r){var liq=r.bruto-r.desc,ent=REC_ENTRADA.indexOf(r.tipo)>=0,emp=esc(EMPRESA.nome);
- var txt=ent?'Recebemos de <b>'+esc(r.nome)+'</b> a importância de <b>'+brl(liq)+'</b> ('+extenso(liq)+'), referente a '+esc(r.ref||r.tipo.toLowerCase())+', paga via '+r.forma+'.':'Recebi de <b>'+emp+'</b> a importância líquida de <b>'+brl(liq)+'</b> ('+extenso(liq)+'), referente a '+esc(r.ref||r.tipo.toLowerCase())+', paga via '+r.forma+', dando plena e geral quitação do valor recebido.';
- return '<div class="doc" id="recPrint"><div class="dh"><div><b>'+emp+'</b><small>'+esc(dadosEmpresa())+'</small></div><div style="text-align:right"><small>Recibo nº '+String(r.n).padStart(4,'0')+'</small><span class="big">'+brl(liq)+'</span></div></div><h3>RECIBO — '+r.tipo.toUpperCase()+'</h3><p>'+txt+'</p>'+
- '<table style="margin:14px 0"><tbody><tr><td>Valor bruto</td><td class="n">'+brl(r.bruto)+'</td></tr><tr><td>Descontos</td><td class="n">− '+brl(r.desc)+'</td></tr><tr><td><b>Valor líquido</b></td><td class="n"><b>'+brl(liq)+'</b></td></tr></tbody></table>'+
- '<p style="text-align:right">'+(EMPRESA.cidade?esc(EMPRESA.cidade)+', ':'')+fd(r.data)+'.</p><div class="sig"><div>'+(ent?emp:esc(r.nome))+'<br>'+(ent?'Assinatura do responsável':'Assinatura do recebedor')+'</div><div>'+(ent?esc(r.nome):emp)+'<br>Pagador</div></div><p class="credito">Desenvolvido por Gustavo Ferreira</p></div>'}
-function gerarRecibo(){if(!need(['rc_nome','rc_bruto']))return;var b=num('rc_bruto'),ds=num('rc_desc');if(b<=0)return toast('Informe o valor bruto',1);if(ds>b)return toast('Descontos maiores que o valor bruto',1);
- var r={n:recSeq++,tipo:val('rc_tipo'),nome:val('rc_nome'),ref:val('rc_ref'),bruto:b,desc:ds,forma:val('rc_forma'),data:parseD(val('rc_data'))||new Date(HOJE)};RECIBOS.push(r);lastRecibo=r.n;logA('🧾','Recibo nº '+r.n+' emitido — '+r.nome);persistir();render();toast('Recibo gerado com sucesso')}
+ var txt=ent?'Recebemos de <b>'+esc(r.nome)+'</b> a importância de <b>'+brl(liq)+'</b> ('+extenso(liq)+'), referente a '+esc(r.ref||r.tipo.toLowerCase())+', paga via '+esc(r.forma)+'.':'Recebi de <b>'+emp+'</b> a importância líquida de <b>'+brl(liq)+'</b> ('+extenso(liq)+'), referente a '+esc(r.ref||r.tipo.toLowerCase())+', paga via '+esc(r.forma)+', dando plena e geral quitação do valor recebido.';
+ var longo=txt.replace(/<[^>]+>/g,'').length>300; // texto longo: letra um pouco menor para caber em 1/3 da folha
+ return '<div class="rec'+(longo?' longo':'')+'"><div class="rh"><div><b>'+emp+'</b><small>'+esc(dadosEmpresa())+'</small></div><div class="rn"><small>Recibo nº '+nRec(r.n)+'</small><span class="rv">'+brl(liq)+'</span></div></div><h3>RECIBO — '+esc(r.tipo.toUpperCase())+'</h3><p>'+txt+'</p>'+
+ '<div class="rvals"><span>Valor bruto: '+brl(r.bruto)+'</span><span>Descontos: − '+brl(r.desc)+'</span><span><b>Valor líquido: '+brl(liq)+'</b></span></div>'+
+ '<p class="rdata">'+(EMPRESA.cidade?esc(EMPRESA.cidade)+', ':'')+fd(r.data)+'.</p><div class="sig"><div><span class="sn">'+(ent?emp:esc(r.nome))+'</span>'+(ent?'Assinatura do responsável':'Assinatura do recebedor')+'</div><div><span class="sn">'+(ent?esc(r.nome):emp)+'</span>Pagador</div></div><p class="credito">Desenvolvido por Gustavo Ferreira</p></div>'}
+// recibos com a data informada, na ordem de emissão
+function recibosDoDia(dia){var k=isoD(dia);return RECIBOS.filter(function(r){return r.data&&isoD(r.data)===k}).sort(function(a,b){return a.n-b.n})}
+// folhas A4 com até 3 recibos cada
+function folhasRecibos(lista){var h='';for(var i=0;i<lista.length;i+=3)h+='<div class="folha">'+lista.slice(i,i+3).map(function(r){return '<div class="recw">'+reciboDoc(r)+'</div>'}).join('')+'</div>';return h}
+function imprimirRecibos(lista,titulo){
+ if(!lista.length)return toast('Nenhum recibo para imprimir',1);
+ var box=$('impRec');if(!box){box=document.createElement('div');box.id='impRec';document.body.appendChild(box)}
+ var st=$('pgRec');if(!st){st=document.createElement('style');st.id='pgRec';document.head.appendChild(st)}
+ box.innerHTML=folhasRecibos(lista);st.textContent='@page{size:A4;margin:0}';
+ var tit=document.title;document.title=titulo;document.body.classList.add('imp-rec');
+ function fim(){window.removeEventListener('afterprint',fim);document.body.classList.remove('imp-rec');document.title=tit;st.textContent='';box.innerHTML=''}
+ window.addEventListener('afterprint',fim);
+ try{window.print()}catch(e){fim();toast('Não foi possível abrir a impressão. Use Ctrl+P.',1)}
+}
+function imprimirRecibo(n){var r=RECIBOS.find(function(x){return x.n===n});if(r)imprimirRecibos([r],'Recibo '+nRec(r.n))}
+function imprimirDia(){var dia=recDia||HOJE;imprimirRecibos(recibosDoDia(dia),'Recibos '+fd(dia).replace(/\//g,'-'))}
+// lê e confere o formulário; devolve null se algo estiver errado
+function lerFormRecibo(){if(!need(['rc_nome','rc_bruto']))return null;var b=num('rc_bruto'),ds=num('rc_desc');if(b<=0){toast('Informe o valor bruto',1);return null}if(ds<0||ds>b){toast('Descontos maiores que o valor bruto',1);return null}
+ return {tipo:val('rc_tipo'),nome:val('rc_nome'),ref:val('rc_ref'),bruto:b,desc:ds,forma:val('rc_forma'),data:parseD(val('rc_data'))||new Date(HOJE)}}
+function gerarRecibo(){var f=lerFormRecibo();if(!f)return;
+ var r=Object.assign({n:recSeq++},f);RECIBOS.push(r);lastRecibo=r.n;recEdit=null;logA('🧾','Recibo nº '+r.n+' emitido — '+r.nome);persistir();render();toast('Recibo gerado com sucesso')}
+function corrigirRecibo(n){if(!RECIBOS.some(function(x){return x.n===n}))return;recEdit=n;lastRecibo=n;render();window.scrollTo(0,0);var c=$('rc_nome');if(c)c.focus()}
+function cancelarCorrecao(){recEdit=null;render()}
+function igualRec(k,a,b){return k==='data'?isoD(a)===isoD(b):a===b}
+// troca os dados do recibo mantendo o número e guarda a versão anterior no histórico
+function aplicarCorrecao(r,novo){var antes={},mudou=CAMPOS_REC.some(function(k){return !igualRec(k,r[k],novo[k])});if(!mudou)return false;
+ CAMPOS_REC.forEach(function(k){antes[k]=r[k];r[k]=novo[k]});r.hist=(r.hist||[]).concat([{dt:new Date(),antes:antes}]);r.corrigido=new Date();return true}
+function salvarCorrecaoRecibo(){var r=RECIBOS.find(function(x){return x.n===recEdit});if(!r){recEdit=null;return render()}var f=lerFormRecibo();if(!f)return;
+ if(!aplicarCorrecao(r,f)){recEdit=null;render();return toast('Nada foi alterado no recibo')}
+ recEdit=null;lastRecibo=r.n;logA('✏️','Recibo nº '+r.n+' corrigido — '+r.nome);persistir();render();toast('Recibo nº '+nRec(r.n)+' corrigido')}
 
 /* ---------- Relatórios ---------- */
 var relT='veic',relP='tudo',relData=null;
@@ -1320,7 +1389,7 @@ function iniciar(sessao){ // sessao: a que acabou de ser criada no login (evita 
  }).catch(function(e){telaLogin(erroAmigavel(e))});
 }
 // Funções do administrador: se alguém sem o papel chamar pelo console, a tela recusa (e o banco também recusa).
-['novoVeiculo','salvarVeiculo','importarOrcamento','aplicarOrcamento','marcarChegada','mudarDataChegada','mudarFornec','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgReceb','salvarReceb','dlgCusto','salvarCusto','dlgPeca','salvarPeca','dlgMov','salvarMov','baixar','dlgLanc','salvarLanc','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS'].forEach(function(n){
+['novoVeiculo','salvarVeiculo','importarOrcamento','aplicarOrcamento','marcarChegada','mudarDataChegada','mudarFornec','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgReceb','salvarReceb','dlgCusto','salvarCusto','dlgPeca','salvarPeca','dlgMov','salvarMov','baixar','dlgLanc','salvarLanc','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','corrigirRecibo','salvarCorrecaoRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS'].forEach(function(n){
  var f=window[n];if(typeof f!=='function')return;
  window[n]=function(){if(!isAdm()){toast('Somente o administrador geral pode fazer isso.',1);return}return f.apply(this,arguments)};
 });
