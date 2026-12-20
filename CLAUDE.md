@@ -25,3 +25,8 @@ Peças da OS: `origem` (Oficina|Seguradora|Cliente), `orc`, `chegou`, `chegouEm`
 `orc` do orçamento só no restrito (`osFin.pecasPreco`, `osFin.orc`). Leitor do PDF do Cilia: `site/shared/orcamento-cilia.js`
 (pdf.js em `site/vendor/pdfjs`). Nunca versionar orçamentos reais nem dados deles em testes (têm dados de clientes).
 Mudanças de esquema: novo arquivo em `supabase/migrations/` + aplicar no projeto.
+
+## Demonstração
+`site/demo/` é uma cópia GERADA da tela (`python3 demo/gerar_demo.py`) que usa `site/demo/demo-supabase.js`, um banco
+simulado só no navegador (localStorage `icdemo-*`), sem rede e sem dados reais. Ao mudar `site/sistema/index.html`,
+gere de novo e rode `testes/teste_demo.py`. Nunca apontar a demonstração para o Supabase de produção.

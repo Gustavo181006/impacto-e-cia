@@ -51,6 +51,17 @@ mesmo chamando a API direto, o pátio não recebe nada além do que está acima.
 - **Corrigir:** abre o recibo no formulário já preenchido. O número continua o mesmo e a versão anterior fica
   guardada no próprio recibo (`hist`).
 
+## Demonstração (para avaliação externa)
+`https://gustavo181006.github.io/impacto-e-cia/demo/` abre a MESMA tela do sistema com um banco simulado que vive só
+no navegador de quem abre (dados fictícios criados na primeira visita, com datas relativas ao dia). Não conversa com o
+Supabase de produção nem com nenhum servidor: não vê dados reais, não altera usuários reais e não envia nada.
+- Entrar: `demo.admin` (administrador geral) ou `demo.patio` (pátio, pintor). Nesses usuários qualquer senha serve;
+  usuários criados dentro da demonstração recebem senha provisória sorteada na hora.
+- "Restaurar dados" (no topo) apaga o que foi feito e volta aos dados iniciais.
+- A tela `site/demo/sistema/index.html` é GERADA: depois de mudar `site/sistema/index.html`, rode
+  `python3 demo/gerar_demo.py` e `python3 testes/teste_demo.py`.
+- Remover a demonstração: apagar `site/demo/`, `demo/` e `testes/teste_demo.py` e enviar (push). A produção não muda.
+
 ## Primeira configuração (instalação nova)
 1. No painel do Supabase: **Edge Functions → Secrets → `CODIGO_INSTALACAO`** com um código só seu.
 2. Abra o endereço do sistema: ele leva à tela de configuração inicial. Digite o código e crie o
