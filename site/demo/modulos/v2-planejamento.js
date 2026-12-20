@@ -95,10 +95,10 @@ N.registrarPagina('plano', 'Planejamento do Dia', 1, function () {
     '<input type="date" class="inp sm" value="' + k + '" onchange="planoDia(this.value)" aria-label="Dia do planejamento">' +
     '<button class="btn" onclick="dlgSimular()">Simular transferência</button><button class="btn p" onclick="sugerirPlano()">Sugerir planejamento</button>');
   func = func.filter(function (f) { return f.principal || (f.comps || []).length; }); var semComp = N.funcAtivos().filter(function (f) { return func.indexOf(f) < 0; });
-  var tot = { teo: 0, disp: 0, plan: 0, reg: 0 };
-  func.forEach(function (f) { tot.teo += f.tipo === 'parceiro' ? 0 : N.horasTeoricas(f, d); tot.disp += N.horasDisponiveis(f, d); tot.reg += N.horasRegistradas(f.id, d); });
+  var tot = { teo: 0, disp: 0, parc: 0, plan: 0, reg: 0 };
+  func.forEach(function (f) { if (f.tipo === 'parceiro') tot.parc += N.horasDisponiveis(f, d); else { tot.teo += N.horasTeoricas(f, d); tot.disp += N.horasDisponiveis(f, d); } tot.reg += N.horasRegistradas(f.id, d); });
   if (p) p.itens.forEach(function (i) { if (i.papel !== 'alternativa') tot.plan += +i.horas || 0; });
-  h += '<div class="kpis">' + kpi('Capacidade teórica', N.h1(tot.teo), '', 'mut', 'jornada × equipe interna') + kpi('Disponível', N.h1(tot.disp), '', '', 'sem ausências, feriados e fora de período') +
+  h += '<div class="kpis">' + kpi('Capacidade teórica', N.h1(tot.teo), '', 'mut', 'jornada × equipe interna') + kpi('Disponível', N.h1(tot.disp), '', '', 'equipe interna, sem ausências e feriados' + (tot.parc ? ' · + ' + N.h1(tot.parc) + ' de parceiro agendado' : '')) +
     kpi('Planejada', N.h1(tot.plan), '', 'pri', p ? 'só atividades com estimativa' : 'sem planejamento') + kpi('Registrada', N.h1(tot.reg), '', 'ok', 'horas informadas no fechamento') + '</div>';
   if (!func.length) return h + N.vazio('Cadastre a equipe em Equipe → competências e disponibilidade.', '<button class="btn p" onclick="nav(\'equipe\')">Abrir Equipe</button>');
   h += '<div class="row" style="gap:8px;margin:4px 0 12px;flex-wrap:wrap">' + (p ? (p.aprovado ? '<span class="b ok">Aprovado em ' + fdhc(new Date(p.aprovado)) + '</span>' : '<span class="b warn">Proposta não aprovada</span>') +
