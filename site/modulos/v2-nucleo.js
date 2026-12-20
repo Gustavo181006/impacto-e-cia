@@ -48,7 +48,12 @@ function h1(n) { return n == null ? '—' : (Math.round(n * 10) / 10).toLocaleSt
 function placaParcial(p) { p = String(p || ''); return p.length > 4 ? '•••' + p.slice(-4) : p; }
 function cfg() { V2.cfg = V2.cfg || {}; return V2.cfg; }
 function implantacao() { var s = cfg().implantacao || '2026-12-21'; return parseD(s); }
-function getA(id) { return V2.ativ.find(function (a) { return a.id === +id; }); }
+function getA(id) {
+  // "t12": tarefa do pátio sem atividade planejada (o escritório também registra nela)
+  if (typeof id === 'string' && id.charAt(0) === 't') { var tid = +id.slice(1), tf = typeof TAR !== 'undefined' && TAR.ok && TAR.lista.find(function (x) { return x.id === tid; });
+    return tf ? atividadesDaOS(tf.os_id).find(function (a) { return a.id === id; }) || null : null; }
+  return V2.ativ.find(function (a) { return a.id === +id; });
+}
 function getP(id) { return V2.pend.find(function (p) { return p.id === +id; }); }
 function funcAtivos() { return FUNC.filter(function (f) { return f.situ !== 'Desligado'; }); }
 function getF(id) { return FUNC.find(function (f) { return f.id === +id; }); }
@@ -104,11 +109,6 @@ function situExec(a) {
     if (t) return t.situacao === 'concluida' ? (a.situ === 'conferencia' ? 'conferencia' : 'concluida') : t.situacao === 'em_andamento' ? 'execucao' : a.situ === 'execucao' ? 'pendente' : a.situ;
   }
   return a.situ || 'pendente';
-}
-// atividade registrada pelo celular do pátio (tarefa aberta ligada): só o responsável inicia/conclui por lá
-function noPatio(a) {
-  if (!a.tarefa || a.virtual || typeof TAR === 'undefined' || !TAR.ok) return false;
-  var t = TAR.lista.find(function (x) { return x.id === a.tarefa; }); return !!t && t.situacao !== 'concluida';
 }
 function pendAbertas(osId) { return V2.pend.filter(function (p) { return !p.resolvida && (osId == null || p.os === +osId); }); }
 // peça aguardada = marcada como não chegou (qualquer origem: seguradora, cliente ou comprada pela oficina); peça de estoque não tem esse campo
@@ -382,6 +382,6 @@ window.V2N = {
   proximoDiaUtil: proximoDiaUtil, feriado: feriado, ausencia: ausencia, cabineAgora: cabineAgora, cabineProxima: cabineProxima, cabineLivreEm: cabineLivreEm,
   abrirPendencia: abrirPendencia, resolverPendencia: resolverPendencia, registrarPagina: registrarPagina, soAdmin: soAdmin, nota: nota, vazio: vazio,
   rotuloOS: rotuloOS, LSP: LSP, funcDoUsuario: funcDoUsuario, minutos: minutos, FINAIS: FINAIS, aguardaEtapa: aguardaEtapa, pecasDaAtividade: pecasDaAtividade,
-  bloqueioOS: bloqueioOS, MOTIVOS_PATIO: MOTIVOS_PATIO, noPatio: noPatio, MODULOS: MODULOS, moduloAtivo: moduloAtivo, paginaAtiva: paginaAtiva
+  bloqueioOS: bloqueioOS, MOTIVOS_PATIO: MOTIVOS_PATIO, MODULOS: MODULOS, moduloAtivo: moduloAtivo, paginaAtiva: paginaAtiva
 };
 })();

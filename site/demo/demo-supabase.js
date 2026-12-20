@@ -7,7 +7,9 @@
    Os dados fictícios são criados na primeira visita, com datas relativas ao dia de hoje. */
 (function () {
   'use strict';
-  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', SEMENTE = 3;
+  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 4;
+  var CENARIOS = { completa: 'Oficina completa', reduzida: 'Equipe reduzida' };
+  function cenario() { var c = ler(CEN); return CENARIOS[c] ? c : 'completa'; }
   var mem = {};
   function ler(k) { try { return localStorage.getItem(k); } catch (e) { return mem[k] || null; } }
   function gravar(k, v) { try { localStorage.setItem(k, v); } catch (e) { mem[k] = v; } }
@@ -20,13 +22,13 @@
   var DB = null;
   function abrir() {
     var t = ler(BANCO);
-    if (t) { try { var d = JSON.parse(t); if (d && d.semente === SEMENTE) { DB = d; return DB; } } catch (e) {} }
-    DB = semente(); salvar(); return DB;
+    if (t) { try { var d = JSON.parse(t); if (d && d.semente === SEMENTE && (d.cenario || 'completa') === cenario()) { DB = d; return DB; } } catch (e) {} }
+    DB = semente(cenario()); salvar(); return DB;
   }
   function salvar() { gravar(BANCO, JSON.stringify(DB)); }
-  function restaurar() {
-    var ks = []; try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('icdemo-') === 0) ks.push(k); } } catch (e) {}
-    ks.forEach(apagar); mem = {};
+  function restaurar(novo) {
+    var c = novo || cenario(), ks = []; try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('icdemo-') === 0) ks.push(k); } } catch (e) {}
+    ks.forEach(apagar); mem = {}; if (c !== 'completa') gravar(CEN, c); // "Restaurar dados" mantém o cenário escolhido
   }
 
   function Erro(msg, code, status) { var e = new Error(msg); e.code = code || '22023'; e.status = status || 400; e.details = null; e.hint = null; return e; }
@@ -84,6 +86,7 @@
     if (t === 'os_patio') return DB.os_patio;
     if (t === 'os_tarefas') return DB.os_tarefas;
     if (t === 'os_tarefa_eventos') return DB.os_tarefa_eventos;
+    if (t === 'os_tarefa_justificativas') return p === 'admin' ? (DB.os_tarefa_justificativas || []) : []; // texto livre do escritório: o pátio não lê
     if (t === 'auditoria') return p === 'admin' ? DB.auditoria : [];
     return [];
   }
@@ -132,7 +135,55 @@
   }
 
   /* ---------------- funções do banco (rpc) ---------------- */
-  function evento(t, tipo, uid, para, det) { DB.os_tarefa_eventos.push({ id: ++DB.seq.evento, tarefa_id: t.id, os_id: t.os_id, tipo: tipo, usuario: uid, para: para || null, detalhe: det || null, criado_em: agora() }); }
+  function evento(t, tipo, uid, para, det, ex) {
+    var e = { id: ++DB.seq.evento, tarefa_id: t.id, os_id: t.os_id, tipo: tipo, usuario: uid, para: para || null, detalhe: det || null, criado_em: agora() };
+    if (ex) { e.executado_por = ex.por || null; e.executor_externo = ex.externo || null; e.executado_em = ex.em || null; e.origem = ex.origem || null; }
+    DB.os_tarefa_eventos.push(e); return e;
+  }
+  // mesmas regras de supabase/pendentes/20261223090000_registro_escritorio.sql
+  function superado(t, quando, uid) { return !!quando && DB.os_tarefa_eventos.some(function (e) { return e.tarefa_id === t.id && e.usuario !== uid && e.criado_em > quando; }); }
+  function horaExec(quando, minimo) { var q = quando && quando < agora() ? quando : agora(); return minimo && q < minimo ? minimo : q; }
+  function origemPatio(quando) { return quando && Date.now() - new Date(quando).getTime() > 120000 ? 'fila_offline' : 'patio'; }
+  function registrarEscritorio(t, a, uid) {
+    var acao = a.p_acao, origem = a.p_origem || 'escritorio';
+    if (['iniciar', 'concluir', 'parcial', 'corrigir'].indexOf(acao) < 0) throw Erro('Ação inválida.');
+    if (['escritorio', 'terminal'].indexOf(origem) < 0) throw Erro('Origem inválida.');
+    var just = String(a.p_justificativa || '').trim() || null, obs = String(a.p_observacao || '').trim() || null, ext = String(a.p_externo || '').trim() || null;
+    if (just && (just.length < 3 || just.length > 300)) throw Erro('Justificativa entre 3 e 300 caracteres.');
+    if (obs && obs.length > 500) throw Erro('Observação muito longa (máximo 500 caracteres).');
+    if (ext && (ext.length < 2 || ext.length > 80)) throw Erro('Nome do executor externo entre 2 e 80 caracteres.');
+    if (a.p_executor && ext) throw Erro('Informe o funcionário ou o executor externo, não os dois.');
+    var exe = ext ? null : (a.p_executor || t.responsavel);
+    if (!exe && !ext) throw Erro('Informe quem executou o serviço.');
+    if (exe && !responsavelValido(exe, t.funcao_id)) throw Erro('Este funcionário não está ativo ou não tem essa função.');
+    var quando = a.p_quando ? new Date(a.p_quando).toISOString() : agora();
+    if (new Date(quando).getTime() > Date.now() + 300000) throw Erro('A hora da execução não pode estar no futuro.');
+    if (quando < t.criado_em) throw Erro('A execução não pode ser anterior à criação da tarefa.');
+    if (!just && (acao === 'corrigir' || Date.now() - new Date(quando).getTime() > 1800000 || ext || (t.responsavel && exe !== t.responsavel)))
+      throw Erro('Informe a justificativa (correção, hora passada ou execução por outra pessoa).');
+    if (acao !== 'corrigir') {
+      if (t.situacao === 'concluida') throw Erro('Esta tarefa já foi concluída. Use “Corrigir registro”.');
+      var imp = impedimentoTarefa(t); if (imp) throw Erro('Aguardando resolução: ' + imp + '. Resolva a pendência ou registre uma exceção.', 'P0423', 409);
+    }
+    var tipo, det = null, ant = { por: t.concluida_por, ext: t.executor_externo, em: t.concluida_em };
+    if (acao === 'iniciar') {
+      if (t.situacao === 'em_andamento') throw Erro('Esta tarefa já está em andamento.');
+      t.situacao = 'em_andamento'; t.iniciada_em = quando; tipo = 'iniciada';
+    } else if (acao === 'parcial') {
+      var pr = +a.p_progresso; if (!(pr >= 1 && pr <= 99)) throw Erro('Informe quanto foi feito (1 a 99%).');
+      t.situacao = 'em_andamento'; t.iniciada_em = t.iniciada_em || quando; t.progresso = pr; tipo = 'parcial'; det = pr + '% feito';
+    } else if (acao === 'concluir') {
+      t.situacao = 'concluida'; t.iniciada_em = t.iniciada_em || quando; t.concluida_em = quando; t.concluida_por = exe; t.progresso = 100; if (obs) t.observacao = obs; tipo = 'concluida';
+    } else {
+      if (t.situacao !== 'concluida') throw Erro('Só um registro de conclusão pode ser corrigido.');
+      var un = usuario(ant.por); det = 'Antes: ' + (un ? un.nome : ant.ext || '—') + ', ' + (ant.em ? new Date(ant.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+      t.concluida_em = quando; if (!t.iniciada_em || t.iniciada_em > quando) t.iniciada_em = quando; t.concluida_por = exe; tipo = 'corrigida';
+    }
+    if (exe) t.responsavel = exe; t.executor_externo = ext; t.registrada_por = uid; t.origem = origem; t.atualizada_em = agora();
+    var e = evento(t, tipo, uid, null, det || obs, { por: exe, externo: ext, em: quando, origem: origem });
+    if (just) (DB.os_tarefa_justificativas = DB.os_tarefa_justificativas || []).push({ evento_id: e.id, os_id: t.os_id, texto: just, criado_em: e.criado_em });
+    return null;
+  }
   function responsavelValido(uid, funcao) { var u = usuario(uid); return !!(u && u.ativo && u.papel === 'patio' && funcoesDe(uid).indexOf(funcao) >= 0); }
   function rpc(nome, a, uid) {
     var p = papel(uid), u = usuario(uid);
@@ -189,6 +240,10 @@
       if (t.situacao !== 'concluida') throw Erro('Só é possível reabrir uma tarefa concluída.');
       t.situacao = 'em_andamento'; t.concluida_em = null; t.concluida_por = null; evento(t, 'reaberta', uid, null, a.p_motivo); return null;
     }
+    if (nome === 'registrar_tarefa_escritorio') {
+      if (p !== 'admin') throw Erro('Somente o administrador pode fazer isso.', '42501', 403);
+      return registrarEscritorio(t, a, uid);
+    }
     if (p !== 'patio') throw Erro('Sem permissão.', '42501', 403);
     if (nome === 'pegar_tarefa') {
       if (funcoesDe(uid).indexOf(t.funcao_id) < 0) throw Erro('Esta tarefa é de outra função.', '42501', 403);
@@ -196,19 +251,27 @@
       t.responsavel = uid; evento(t, 'pegou', uid, uid); return null;
     }
     if (t.responsavel !== uid) throw Erro('Esta tarefa está designada a outro funcionário.', '42501', 403);
+    var qd = a.p_quando ? new Date(a.p_quando).toISOString() : null;
+    if ((nome === 'iniciar_tarefa' || nome === 'concluir_tarefa') && superado(t, qd, uid))
+      throw Erro('O escritório atualizou esta tarefa depois deste registro guardado no celular. Ele foi descartado; confira a situação atual.', 'P0410', 409);
     var imp = impedimentoTarefa(t);
     if ((nome === 'iniciar_tarefa' || nome === 'concluir_tarefa') && imp && t.situacao !== 'concluida') throw Erro('Aguardando resolução: ' + imp + '. Fale com o escritório.', 'P0423', 409);
     if (nome === 'iniciar_tarefa') {
       if (t.situacao === 'concluida') throw Erro('Esta tarefa já foi concluída.');
-      t.situacao = 'em_andamento'; t.iniciada_em = agora(); evento(t, 'iniciada', uid); return null;
+      if (t.situacao === 'em_andamento') return null;
+      var qi = horaExec(qd, t.criado_em), oi = origemPatio(qd);
+      t.situacao = 'em_andamento'; t.iniciada_em = qi; t.registrada_por = uid; t.origem = oi; t.atualizada_em = agora();
+      evento(t, 'iniciada', uid, null, null, { por: uid, em: qi, origem: oi }); return null;
     }
     if (nome === 'concluir_tarefa') {
       if (t.situacao === 'concluida') throw Erro('Esta tarefa já foi concluída.');
       if (String(a.p_observacao || '').length > 500) throw Erro('Observação muito longa (máximo 500 caracteres).');
       var fotos = a.p_fotos || []; if (fotos.length > 6) throw Erro('No máximo 6 fotos por tarefa.');
       fotos.forEach(function (f) { if (f.indexOf(t.os_id + '/' + t.id + '/') !== 0 || !temFoto(f)) throw Erro('Foto inválida.'); });
-      t.situacao = 'concluida'; t.iniciada_em = t.iniciada_em || agora(); t.concluida_em = agora(); t.concluida_por = uid; t.observacao = a.p_observacao || null; t.fotos = fotos;
-      evento(t, 'concluida', uid); return null;
+      var qc = horaExec(qd, t.iniciada_em || t.criado_em), oc = origemPatio(qd);
+      t.situacao = 'concluida'; t.iniciada_em = t.iniciada_em || qc; t.concluida_em = qc; t.concluida_por = uid; t.executor_externo = null; t.progresso = 100; t.observacao = a.p_observacao || null; t.fotos = fotos;
+      t.registrada_por = uid; t.origem = oc; t.atualizada_em = agora();
+      evento(t, 'concluida', uid, null, a.p_observacao || null, { por: uid, em: qc, origem: oc }); return null;
     }
     throw Erro('Função desconhecida: ' + nome, '42883', 404);
   }
@@ -394,28 +457,36 @@
     };
   }
   window.supabase = { createClient: function () { abrir(); return cliente(); } };
-  window.DEMO = { restaurar: restaurar, banco: function () { return abrir(); } };
+  window.DEMO = { restaurar: function () { restaurar(); }, banco: function () { return abrir(); }, cenario: function (c) { if (c) { if (!CENARIOS[c]) throw new Error('Cenário inválido'); restaurar(c); } return cenario(); }, CENARIOS: CENARIOS };
 
   /* ---------------- aviso de demonstração na tela ---------------- */
   var css = '.demo-tag{display:inline-flex;align-items:center;gap:8px;background:#fff4d6;color:#6b4a00;border:1px solid #f0cf7a;border-radius:99px;padding:3px 6px 3px 12px;font-size:12.5px;font-weight:600}' +
+    '.demo-tag select,.demo-dica select{border:1px solid #c99a2e;border-radius:99px;background:#fff;color:#4d3600;font:inherit;font-size:12px;padding:2px 6px}' +
     '.demo-tag button{border:0;background:#6b4a00;color:#fff;border-radius:99px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}' +
     '.demo-dica{background:#fff4d6;color:#4d3600;border:1px solid #f0cf7a;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.45}' +
     '.demo-dica b{font-weight:700}.demo-dica button{margin:6px 6px 0 0;border:1px solid #c99a2e;background:#fff;color:#4d3600;border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}';
   function restaurarComAviso() { if (window.confirm('Apagar tudo o que foi feito nesta demonstração e voltar aos dados fictícios iniciais?')) { restaurar(); location.hash = ''; location.reload(); } }
   window.demoRestaurar = restaurarComAviso;
+  window.demoTrocarCenario = function (c) {
+    if (c === cenario()) return;
+    if (!window.confirm('Trocar para o cenário "' + CENARIOS[c] + '"? O que foi feito nesta demonstração será apagado e os dados fictícios do cenário serão carregados.')) { var s = document.getElementById('demo_cen'); if (s) s.value = cenario(); return; }
+    restaurar(c); location.hash = ''; location.reload();
+  };
+  function seletorCenario() { return '<select id="demo_cen" aria-label="Cenário da demonstração" onchange="demoTrocarCenario(this.value)">' + Object.keys(CENARIOS).map(function (k) { return '<option value="' + k + '"' + (k === cenario() ? ' selected' : '') + '>' + CENARIOS[k] + '</option>'; }).join('') + '</select>'; }
   window.demoUsuario = function (u) { var i = document.getElementById('lg_u'), s = document.getElementById('lg_s'); if (i) i.value = u; if (s) { s.value = 'demonstracao'; s.focus(); } };
   function dicaLogin() {
     var f = document.querySelector('#login form'); if (!f || f.querySelector('.demo-dica') || !document.getElementById('lg_u')) return;
     var d = document.createElement('div'); d.className = 'demo-dica';
     d.innerHTML = '<b>Ambiente de demonstração</b> com dados fictícios, salvos só neste navegador. Nada é enviado a ninguém.<br>' +
       'Usuários: <b>demo.admin</b> (administrador geral, vê tudo), <b>demo.patio</b> (pátio, pintor) e <b>demo.painel</b> (TV da oficina, só leitura; mostra o que o escritório publicou). Nos usuários de demonstração qualquer senha serve.<br>' +
+      'Cenário: ' + seletorCenario().replace('id="demo_cen"', 'id="demo_cen_l"') + ' <span style="font-size:12.5px">(equipe reduzida: um lanterneiro que também prepara e pinta, um pintor, um montador, um ajudante, polidores parceiros; sem segundo pintor; 8h30 por dia)</span><br>' +
       '<button type="button" onclick="demoUsuario(\'demo.admin\')">Usar demo.admin</button><button type="button" onclick="demoUsuario(\'demo.patio\')">Usar demo.patio</button><button type="button" onclick="demoUsuario(\'demo.painel\')">Usar demo.painel (TV)</button>';
     var mb = f.querySelector('.mb'); if (mb) mb.insertBefore(d, mb.firstChild);
   }
   document.addEventListener('DOMContentLoaded', function () {
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
     var top = document.querySelector('.top');
-    if (top) { var tag = document.createElement('span'); tag.className = 'demo-tag'; tag.innerHTML = 'Demonstração · dados fictícios <button type="button" onclick="demoRestaurar()">Restaurar dados</button>'; top.insertBefore(tag, top.children[1] || null); }
+    if (top) { var tag = document.createElement('span'); tag.className = 'demo-tag'; tag.innerHTML = 'Demonstração · dados fictícios ' + seletorCenario() + ' <button type="button" onclick="demoRestaurar()">Restaurar dados</button>'; top.insertBefore(tag, top.children[1] || null); }
     var L = document.getElementById('login'); if (L) { new MutationObserver(dicaLogin).observe(L, { childList: true, subtree: true }); dicaLogin(); }
   });
 
@@ -427,7 +498,8 @@
     if (/troca|mont|alinham|friso|lanterna|retrovisor/.test(s)) return 'montagem'; return 'outro'; }
 
   /* ================= dados fictícios iniciais ================= */
-  function semente() {
+  function semente(cen) {
+    var RED = cen === 'reduzida'; // equipe reduzida: sem segundo pintor, ninguém exclusivo de preparação ou polimento
     var H = new Date(); H.setHours(0, 0, 0, 0);
     function dia(n, h, m) { var x = new Date(H); x.setDate(x.getDate() + n); if (h != null) x.setHours(h, m || 0, 0, 0); return x; }
     function iso(n, h, m) { return dia(n, h, m).toISOString(); }
@@ -446,6 +518,13 @@
       ['demo-u-carla', 'carla.nunes', 'Carla Nunes', 'patio', [7], false, false],
       ['demo-u-tv', 'demo.painel', 'TV da oficina', 'painel', [], true, false]
     ];
+    if (RED) U.forEach(function (u) {
+      if (u[0] === 'demo-u-marcos') u[4] = [1, 2, 3];      // lanterneiro que também prepara e pinta
+      if (u[0] === 'demo-u-rafael') u[4] = [3, 2];         // pintor que faz a própria preparação
+      if (u[0] === 'demo-u-andre') u[4] = [5];             // montador e desmontador
+      if (u[0] === 'demo-u-luis') u[4] = [7];              // ajudante geral (lava; ajuda no lixamento)
+      if (['demo-u-joao', 'demo-u-diego', 'demo-u-bruno'].indexOf(u[0]) >= 0) { u[5] = false; u[6] = false; } // fora deste cenário
+    });
     var usuarios = U.map(function (u, i) {
       return { id: u[0], usuario: u[1], nome: u[2], papel: u[3], ativo: u[5], deve_trocar_senha: u[6], senha_provisoria_ate: u[6] ? iso(2, 18) : null,
         criado_em: iso(-200 + i * 9, 9), ultimo_acesso: u[5] && !u[6] ? iso(-(i % 3), 7 + i, 10) : null, senha: null };
@@ -460,7 +539,8 @@
       ['Diego Santos', 'Polidor', -520, 2700, 29], ['Luís Ferreira', 'Lavador', -300, 1900, 44], ['André Rocha', 'Lanternagem', -760, 3100, 22], ['Carla Nunes', 'Lavador', -400, 1900, 18]
     ].map(function (f, i) {
       var adm = dia(f[2]);
-      return { id: i + 1, nome: f[0], cargo: f[1], adm: adm.toISOString(), situ: i === 9 ? 'Desligado' : 'Ativo',
+      if (RED) f[1] = { 1: 'Administrativo', 2: 'Pintor', 4: 'Lanterneiro (prepara e pinta)', 7: 'Ajudante geral', 8: 'Montador e desmontador' }[i] || f[1];
+      return { id: i + 1, nome: f[0], cargo: f[1], adm: adm.toISOString(), situ: i === 9 || (RED && (i === 3 || i === 5 || i === 6)) ? 'Desligado' : 'Ativo',
         tarefas: f[4], salario: f[3], cpf: '—', tel: '(33) 90000-02' + String(10 + i), hist: ['Admitido(a) como ' + f[1] + ' (' + adm.getFullYear() + ')'] };
     });
 
@@ -548,10 +628,10 @@
       if (custos.length) FIN.push({ id: ++fin, t: 'p', desc: custos[0].desc + ' (OS ' + id + ')', parte: i === 7 ? 'Solda Exemplo' : 'Guincho Exemplo', cat: 'Serviços', os: id, valor: custos[0].valor, venc: iso(i === 7 ? 4 : -30), pag: i === 7 ? null : iso(-30), forma: 'Boleto' });
       // tarefas do pátio (quem fez cada parte)
       if (e >= 2 && !recusado) {
-        var PARTES = [['Lanternagem', 1, 'demo-u-marcos', 3], ['Preparação', 2, 'demo-u-joao', 4], ['Pintura', 3, 'demo-u-rafael', 5], ['Polimento', 4, 'demo-u-diego', 6], ['Montagem', 5, 'demo-u-andre', 7], ['Lavagem e higienização', 7, 'demo-u-luis', 8]];
+        var PARTES = [['Lanternagem', 1, 'demo-u-marcos', 3], ['Preparação', 2, RED ? 'demo-u-rafael' : 'demo-u-joao', 4], ['Pintura', 3, 'demo-u-rafael', 5], ['Polimento', 4, RED ? null : 'demo-u-diego', 6], ['Montagem', 5, 'demo-u-andre', 7], ['Lavagem e higienização', 7, 'demo-u-luis', 8]];
         PARTES.forEach(function (pa, j) {
           var etapaParte = pa[3], sit = e > etapaParte ? 'concluida' : e === etapaParte ? 'em_andamento' : 'pendente';
-          if (sit === 'em_andamento') { if (ocupadoT[pa[2]] || i === 8) sit = 'pendente'; else ocupadoT[pa[2]] = 1; } // uma tarefa em andamento por pessoa
+          if (sit === 'em_andamento') { if (!pa[2] || ocupadoT[pa[2]] || i === 8) sit = 'pendente'; else ocupadoT[pa[2]] = 1; } // uma tarefa em andamento por pessoa (polimento sem login: parceiro)
           var livre = sit === 'pendente' && j % 2 === 1;
           var base = ent + 1 + j * Math.max(1, Math.floor(v[6] / 8));
           var tt = { id: ++seqT, os_id: id, ordem: j + 1, descricao: pa[0] + (function () { var s = v[9].filter(function (x) { return tipoServ(x) === tipoServ(pa[0]); })[0]; return s ? ' — ' + s.toLowerCase() : ''; })(), funcao_id: pa[1], responsavel: livre ? null : pa[2], situacao: sit,
@@ -613,15 +693,18 @@
     function isoU(n, h, m) { var x = util(n); x.setHours(h, m || 0, 0, 0); return x.toISOString(); }
     var ymd = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
     // competências (equipe fictícia): o lanterneiro Marcos também pinta; André sai em 10 dias; Diego tem férias programadas
-    var COMP = { 3: ['pintura', ['preparacao']], 4: ['pintura', []], 5: ['lanternagem', ['pintura', 'desmontagem']], 6: ['preparacao', ['lixamento']], 7: ['polimento', []],
+    var COMP = RED ? { 3: ['pintura', ['preparacao']], 5: ['lanternagem', ['preparacao', 'pintura']], 8: ['higienizacao', ['lavagem', 'lixamento']], 9: ['montagem', ['desmontagem']] }
+      : { 3: ['pintura', ['preparacao']], 4: ['pintura', []], 5: ['lanternagem', ['pintura', 'desmontagem']], 6: ['preparacao', ['lixamento']], 7: ['polimento', []],
       8: ['higienizacao', []], 9: ['lanternagem', ['montagem', 'desmontagem', 'eletrica']] };
     FUNC.forEach(function (f) { var c = COMP[f.id]; if (c) { f.principal = c[0]; f.comps = c[1]; f.tipo = 'interno'; } });
-    FUNC[6].ausencias = [{ ini: ymd(util(3)), fim: ymd(util(7)), tipo: 'Férias' }];
-    FUNC[8].dispFim = ymd(util(10));
-    FUNC[2].usuario = 'demo-u-rafael'; FUNC[4].usuario = 'demo-u-marcos'; FUNC[5].usuario = 'demo-u-joao';
+    if (!RED) { FUNC[6].ausencias = [{ ini: ymd(util(3)), fim: ymd(util(7)), tipo: 'Férias' }]; FUNC[8].dispFim = ymd(util(10)); FUNC[5].usuario = 'demo-u-joao'; }
+    FUNC[2].usuario = 'demo-u-rafael'; FUNC[4].usuario = 'demo-u-marcos';
+    if (RED) { FUNC[7].usuario = 'demo-u-luis'; FUNC[8].usuario = 'demo-u-andre'; }
     FUNC.push({ id: 11, nome: 'Polidor Parceiro Exemplo', cargo: 'Polidor (parceiro)', adm: iso(-90), situ: 'Ativo', tarefas: 0, salario: 0, cpf: '—', tel: '—', hist: ['Parceiro externo'], tipo: 'parceiro', principal: 'polimento', comps: [] });
+    if (RED) FUNC.push({ id: 12, nome: 'Polidora Parceira Exemplo', cargo: 'Polidora (parceira)', adm: iso(-60), situ: 'Ativo', tarefas: 0, salario: 0, cpf: '—', tel: '—', hist: ['Parceira externa, sob agendamento'], tipo: 'parceiro', principal: 'polimento', comps: [] });
     var ORD = [0, 1, 2, 11, 3, 4, 5, 7, 6, 8, 12, 9, 10], EST = { desmontagem: 11, lanternagem: 3, lixamento: 4, preparacao: 4, pintura: 5, montagem: 7, polimento: 6, eletrica: 7, higienizacao: 8, conferencia: 12 };
-    var RESP = { desmontagem: 9, lanternagem: 5, preparacao: 6, pintura: 3, montagem: 9, polimento: 7, higienizacao: 8 }, EH = { lanternagem: 6, preparacao: 4, pintura: 5, montagem: 2, higienizacao: 1.5 };
+    var RESP = RED ? { desmontagem: 9, lanternagem: 5, preparacao: 3, pintura: 3, montagem: 9, polimento: null, higienizacao: 8, lavagem: 8 }
+      : { desmontagem: 9, lanternagem: 5, preparacao: 6, pintura: 3, montagem: 9, polimento: 7, higienizacao: 8 }, EH = { lanternagem: 6, preparacao: 4, pintura: 5, montagem: 2, higienizacao: 1.5 };
     var V2 = { cfg: { implantacao: ymd(dia(-3)), checkpoints: { pintura: true }, feriados: [], tvPublicar: true,
       modulos: { planejamento: true, cabine: true, qualidade: true, pecas: true, seguradoras: true, parceiros: true, indicadores: true, encerramento: true, tv: true } }, pend: [], ativ: [], cabine: [], plano: {}, qual: [], retrab: [], fech: [], agParc: [], seq: 1 };
     function nid() { return V2.seq++; }
@@ -684,6 +767,7 @@
     V2.retrab.push({ id: nid(), os: 1015, servico: 'pintura', problema: 'Pequeno escorrimento na porta', causa: '', detectado: 'Conferência interna', situ: 'aberto', horas: null, dt: iso(-1, 16), quem: 'Paula Mendes', obs: '', hist: [] });
     // parceiro: polimento agendado no próximo dia útil
     V2.agParc.push({ id: nid(), func: 11, data: ymd(util(1)), horas: 6, os: 1013, servico: 'Polimento geral', situ: 'confirmado', hist: [] });
+    if (RED) V2.agParc.push({ id: nid(), func: 12, data: ymd(util(3)), horas: 4, os: 1011, servico: 'Polimento da lateral', situ: 'agendado', hist: [] });
     // impedimentos vistos pelo pátio (o sistema recalcula a cada gravação do escritório; aqui, a mesma regra para o primeiro acesso)
     OS.forEach(function (o) {
       if (o.etapa === 10 && !o.comercial) return;
@@ -710,7 +794,7 @@
     aud.push({ id: 50, criado_em: iso(-12, 10), usuario: ADM, perfil: 'admin', acao: 'usuario_criado', alvo: 'bruno.alves (patio)' });
     aud.push({ id: 51, criado_em: iso(-30, 9), usuario: ADM, perfil: 'admin', acao: 'usuario_desativado', alvo: 'carla.nunes' });
     aud.sort(function (a, b) { return a.criado_em < b.criado_em ? 1 : -1; });
-    var db = { semente: SEMENTE, criado_em: agora(), versao: 1, docs: { operacional: op, restrito: rest }, usuarios: usuarios, usuario_funcoes: uf, funcoes: funcoes,
+    var db = { semente: SEMENTE, cenario: cen || 'completa', criado_em: agora(), versao: 1, docs: { operacional: op, restrito: rest }, usuarios: usuarios, usuario_funcoes: uf, funcoes: funcoes,
       os_patio: [], os_tarefas: TAR, os_tarefa_eventos: EVT, auditoria: aud, sessoes: {}, falhas: {},
       seq: { tarefa: seqT, evento: seqE, funcao: funcoes.length, aud: 100 } };
     DB = db; sincronizarPatio(op);

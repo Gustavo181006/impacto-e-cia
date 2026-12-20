@@ -208,10 +208,8 @@ with sync_playwright() as pw:
     aprovado = J("(function(){var p=V2.plano[isoD(new Date(HOJE))]||V2.plano[Object.keys(V2.plano)[0]];return !!(p&&p.aprovado)})()")
     checar(aprovado, 'administrador gera e aprova o planejamento')
     # muda uma atividade: alguém conclui o serviço atual (sem impedimento)
-    lig = J("""(function(){var a=V2.ativ.find(function(x){return x.resp&&V2N.situExec(x)==='execucao'&&V2N.noPatio(x)});return a?{r:atividadeAcao(a.id,'concluir'),s:V2N.situExec(a)}:null})()""")
-    checar(lig and lig['r'] is False and lig['s'] == 'execucao', 'escritório não conclui pelo funcionário uma tarefa registrada no celular do pátio')
     mud = J("""(function(){var ocup=V2N.contexto().ocupados,par=null;
-      V2.ativ.some(function(a){var s=V2N.situAtividade(a);if((s!=='disponivel'&&s!=='fila')||V2N.noPatio(a))return false;
+      V2.ativ.some(function(a){var s=V2N.situAtividade(a);if((s!=='disponivel'&&s!=='fila')||tarefaDeAtividade(a))return false;
         var f=V2N.funcAtivos().find(function(f){return f.tipo!=='parceiro'&&V2N.podeFazer(f,a.tipo)&&!ocup[f.id]});if(f)par={a:a,f:f};return !!f});
       if(!par)return null;par.a.resp=par.f.id;atividadeAcao(par.a.id,'iniciar');return {nome:V2N.primeiroNome(par.f.id),os:par.a.os,s:V2N.situExec(par.a)}})()""")
     pg.evaluate("nav('tv')"); pg.click('button:has-text("Publicar agora")'); pg.wait_for_timeout(600)

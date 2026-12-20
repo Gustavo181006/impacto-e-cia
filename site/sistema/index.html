@@ -841,7 +841,8 @@ function menu(){return isAdm()?MENU:MENU_PATIO}
 var TAR={lista:[],equipe:[],funcoes:[],ok:false},OSP=[],EVT={};
 var SUGEST_FUNCAO={'funilaria':'Funileiro','lanternagem':'Funileiro','preparação':'Preparador','preparacao':'Preparador','pintura':'Pintor','polimento':'Polidor','montagem':'Montador','desmontagem':'Montador','elétrica':'Eletricista','eletrica':'Eletricista','lavagem':'Lavador','higienização':'Lavador','higienizacao':'Lavador'};
 var NOMES_SIT={pendente:['A fazer','mut'],em_andamento:['Em andamento','warn'],concluida:['Concluída','ok']};
-var NOMES_EVT={criada:'Tarefa criada',designada:'Designada para',trocada:'Responsável trocado para',liberada:'Liberada para a função',pegou:'Pegou a tarefa',iniciada:'Iniciou',concluida:'Concluiu',reaberta:'Reaberta'};
+var NOMES_EVT={criada:'Tarefa criada',designada:'Designada para',trocada:'Responsável trocado para',liberada:'Liberada para a função',pegou:'Pegou a tarefa',iniciada:'Iniciou',concluida:'Concluiu',reaberta:'Reaberta',parcial:'Conclusão parcial',corrigida:'Registro corrigido'};
+var ORIGEM_EVT={patio:'celular',fila_offline:'celular, enviado depois (sem internet)',escritorio:'escritório',terminal:'terminal da oficina'};
 function dt(x){return x?new Date(x):null}
 function hm(x){return x?x.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''}
 function fdhc(x){return x?fd(x).slice(0,5)+' '+hm(x):'—'}
@@ -884,14 +885,20 @@ function carregarPatio(){
  });
 }
 function carregarEventos(osId){
- return sb.from('os_tarefa_eventos').select('*').eq('os_id',osId).order('criado_em').then(function(r){if(r.error)throw r.error;EVT[osId]=r.data.map(function(e){e.criado_em=dt(e.criado_em);return e})});
+ // justificativas: só o administrador lê (sem a migração de registro pelo escritório, a consulta falha e o histórico segue sem elas)
+ var js=isAdm()?sb.from('os_tarefa_justificativas').select('*').eq('os_id',osId).then(function(r){return r.error?[]:r.data},function(){return []}):Promise.resolve([]);
+ return Promise.all([sb.from('os_tarefa_eventos').select('*').eq('os_id',osId).order('criado_em'),js]).then(function(r){if(r[0].error)throw r[0].error;
+  EVT[osId]=r[0].data.map(function(e){e.criado_em=dt(e.criado_em);e.executado_em=dt(e.executado_em);var j=r[1].find(function(x){return x.evento_id===e.id});e.justificativa=j?j.texto:null;return e})});
 }
 function historicoTarefas(osId){
  var ev=EVT[osId];
  if(!ev){carregarEventos(osId).then(function(){if(curModal&&curModal.id===osId)reopen()}).catch(function(){});return '<p class="sm mu">Carregando…</p>'}
  if(!ev.length)return '<p class="sm mu">Nada registrado ainda.</p>';
  return '<div class="tw sm"><table><thead><tr><th>Quando</th><th>Tarefa</th><th>O que aconteceu</th><th>Quem</th></tr></thead><tbody>'+ev.slice().reverse().map(function(e){var t=TAR.lista.find(function(x){return x.id===e.tarefa_id});
-  return '<tr><td class="nw">'+fdhc(e.criado_em)+'</td><td>'+esc(t?t.descricao:'—')+'</td><td>'+esc(NOMES_EVT[e.tipo]||e.tipo)+(e.para&&e.tipo!=='pegou'?' '+esc(nomeU(e.para)):'')+(e.detalhe?'<br><span class="sm mu">'+esc(e.detalhe)+'</span>':'')+'</td><td class="nw">'+esc(nomeU(e.usuario))+'</td></tr>'}).join('')+'</tbody></table></div>';
+  // quem executou x quem registrou; hora da execução x hora do registro; origem; justificativa (administrador)
+  var exe=e.executor_externo?e.executor_externo+' (externo)':e.executado_por?nomeU(e.executado_por):null,outro=exe&&e.executado_por!==e.usuario;
+  var quando=e.executado_em&&Math.abs(e.executado_em-e.criado_em)>60000?fdhc(e.executado_em)+'<br><span class="sm mu">registrado '+fdhc(e.criado_em)+'</span>':fdhc(e.criado_em);
+  return '<tr><td class="nw">'+quando+'</td><td>'+esc(t?t.descricao:'—')+'</td><td>'+esc(NOMES_EVT[e.tipo]||e.tipo)+(e.para&&e.tipo!=='pegou'?' '+esc(nomeU(e.para)):'')+(outro?' · executou: <b>'+esc(exe)+'</b>':'')+(e.detalhe?'<br><span class="sm mu">'+esc(e.detalhe)+'</span>':'')+(e.justificativa?'<br><span class="sm">Justificativa: '+esc(e.justificativa)+'</span>':'')+'</td><td class="nw">'+esc(nomeU(e.usuario))+(e.origem?'<br><span class="sm mu">'+esc(ORIGEM_EVT[e.origem]||e.origem)+'</span>':'')+'</td></tr>'}).join('')+'</tbody></table></div>';
 }
 function fotosBtn(t){return t.fotos.length?' <a href="#" class="sm" onclick="verFotos('+t.id+');return false">📷 '+plural(t.fotos.length,'foto','fotos')+'</a>':''}
 function verFotos(id){
@@ -980,7 +987,7 @@ function cardTarefa(t,livre){
   '<div class="tv">'+esc(o.veiculo||'')+(o.cor&&o.cor!=='—'?' · '+esc(o.cor):'')+' · OS '+o.id+'</div><div class="tt">'+esc(t.descricao)+' <span class="b mut">'+esc(nomeF(t.funcao_id))+'</span></div>'+
   '<div class="sm '+(atr?'':'mu')+'"'+(atr?' style="color:var(--bad);font-weight:700"':'')+'>'+(atr?'⏰ Atrasado · ':'')+'Prazo do carro: '+fd(o.previsao)+' · '+esc(nomeEtapa(o))+'</div>'+
   (function(){var r=resumoPecas(o.pecas||[]);return r.falta?'<div class="al warn" style="margin:2px 0 0">🚚 Peças: '+r.chegaram+' de '+r.total+' chegaram</div>':o.etapa===1?'<div class="al warn" style="margin:2px 0 0">🔩 Carro aguardando peças</div>':''})()+
-  (t.iniciada_em?'<div class="sm mu">Iniciada em '+fdhc(t.iniciada_em)+'</div>':'')+(fila?'<div class="al warn" style="margin:2px 0 0">📶 Registro guardado neste celular, aguardando internet</div>':'')+
+  (t.iniciada_em?'<div class="sm mu">Iniciada em '+fdhc(t.iniciada_em)+(t.origem==='escritorio'||t.origem==='terminal'?' · registrado pelo escritório':'')+'</div>':'')+(t.progresso>0&&t.progresso<100?'<div class="sm">Parcial: '+t.progresso+'% feito</div>':'')+(fila?'<div class="al warn" style="margin:2px 0 0">📶 Registro guardado neste celular, aguardando internet</div>':'')+
   '<div class="acoes">'+acoes+'<button class="btn" onclick="abrirOSP('+o.id+')">Ver carro</button></div></div>';
 }
 PG.tarefas=function(){
@@ -1026,7 +1033,8 @@ function acaoTarefa(acao,id,extra){
  var args={p_tarefa:id};if(acao==='concluir'){args.p_observacao=(extra&&extra.obs)||null;args.p_fotos=(extra&&extra.fotos)||[]}
  return rpc(acao+'_tarefa',args).then(function(){toast(acao==='pegar'?'Tarefa é sua agora':acao==='iniciar'?'Tarefa iniciada':'Tarefa concluída');return atualizarTarefas()}).catch(function(e){
   if(semRede(e)&&!(args.p_fotos&&args.p_fotos.length)){
-   FILA.push({acao:acao,args:args,em:Date.now()});gravarFila();
+   // a hora da ação vai junto: se o escritório mexer na tarefa depois, o banco recusa este registro antigo (não sobrescreve)
+   FILA.push({acao:acao,args:Object.assign({p_quando:new Date().toISOString()},args),em:Date.now()});gravarFila();
    var t=TAR.lista.find(function(x){return x.id===id});
    if(t){if(acao==='pegar')t.responsavel=USUARIO.id;if(acao==='iniciar'){t.situacao='em_andamento';t.iniciada_em=new Date()}if(acao==='concluir'){t.situacao='concluida';t.concluida_em=new Date();t.concluida_por=USUARIO.id}}
    refreshSemSalvar();toast('Sem internet: o registro ficou guardado neste celular e será enviado quando a conexão voltar.');return;
@@ -1038,7 +1046,9 @@ var processandoFila=false;
 function processarFila(manual){
  if(processandoFila||!FILA.length||!USUARIO||isAdm())return;processandoFila=true;
  var item=FILA[0];
- rpc(item.acao+'_tarefa',item.args).then(function(){FILA.shift();gravarFila();processandoFila=false;if(FILA.length)processarFila();else{toast('Registros guardados foram enviados');atualizarTarefas()}},
+ var semHora=function(e){return /PGRST202|42883|Could not find the function/i.test((e&&(e.code+' '+e.message))||'')};
+ // banco ainda sem a migração de registro pelo escritório: envia sem a hora (comportamento anterior)
+ rpc(item.acao+'_tarefa',item.args).catch(function(e){if(item.args.p_quando&&semHora(e)){var a=Object.assign({},item.args);delete a.p_quando;return rpc(item.acao+'_tarefa',a)}throw e}).then(function(){FILA.shift();gravarFila();processandoFila=false;if(FILA.length)processarFila();else{toast('Registros guardados foram enviados');atualizarTarefas()}},
   function(e){processandoFila=false;if(semRede(e)){if(manual)toast('Ainda sem internet.',1);return}
    FILA.shift();gravarFila();toast('Um registro guardado não pôde ser enviado: '+erroAmigavel(e),1);if(FILA.length)processarFila();else atualizarTarefas()});
 }

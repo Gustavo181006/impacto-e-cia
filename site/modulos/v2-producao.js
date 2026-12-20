@@ -149,7 +149,7 @@ function secaoOperacional(o) {
     if (a.pecas && a.pecas.length) det += '<div class="sm mu">Peça: ' + esc(a.pecas.join(', ')) + '</div>';
     return '<tr><td><b>' + esc(N.tipoNome(a.tipo)) + '</b>' + (a.desc && a.desc !== N.tipoNome(a.tipo) ? ' — ' + esc(a.desc) : '') + (a.virtual ? ' <span class="b mut" title="Tarefa do pátio sem atividade planejada">pátio</span>' : a.tarefa ? ' <span class="b mut">no pátio</span>' : '') + det + '</td>' +
       '<td class="nw">' + (a.resp ? esc(N.nomeFunc(a.resp)) : '<span class="mu">—</span>') + '</td><td class="nw">' + (a.estH ? N.h1(a.estH) : '<span class="mu">sem estimativa</span>') + '</td><td>' + chip(s) + '</td>' +
-      '<td class="nw">' + (a.virtual ? '' : acoesAtividade(a, s)) + '</td></tr>';
+      '<td class="nw">' + acoesAtividade(a, s) + '</td></tr>';
   }).join('') + '</tbody></table></div>' : N.vazio('Nenhuma atividade planejada. Use “Gerar dos serviços pedidos” ou “+ Atividade”. As atividades alimentam o planejamento do dia, o quadro e o painel.');
   var abertas = ps.filter(function (p) { return !p.resolvida; });
   h += '<h3 class="mt">Aguardando resolução <button class="btn sm" style="float:right" onclick="dlgPendencia(' + o.id + ')">+ Informar pendência</button></h3>';
@@ -157,26 +157,26 @@ function secaoOperacional(o) {
   return h + '</div>';
 }
 function acoesAtividade(a, s) {
-  var b = [];
-  if (N.noPatio(a) && s !== 'conferencia') return '<div class="row" style="gap:4px;flex-wrap:nowrap"><span class="b mut" title="O responsável registra no celular">registro pelo pátio</span>' +
-    (s === 'resolucao' || s === 'anterior' || a.excecao ? '<button class="btn sm" onclick="dlgExcecao(' + a.id + ')">' + (a.excecao ? 'Exceção' : 'Liberar por exceção') + '</button>' : '') +
-    '<button class="btn sm" onclick="dlgAtividade(' + a.os + ',' + a.id + ')" aria-label="Editar atividade">Editar</button></div>';
-  if (s === 'execucao') b.push('<button class="btn sm ok" onclick="atividadeAcao(' + a.id + ',\'concluir\')">Concluir</button>', '<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'espera\')">Espera técnica</button>');
-  else if (s === 'espera') b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'retomar\')">Retomar</button>', '<button class="btn sm ok" onclick="atividadeAcao(' + a.id + ',\'concluir\')">Concluir</button>');
+  var b = [], tf = tarefaDe(a), q = a.virtual ? '\'' + a.id + '\'' : a.id;
+  if (s === 'execucao') b.push('<button class="btn sm ok" onclick="atividadeAcao(' + q + ',\'concluir\')">Concluir</button>', '<button class="btn sm" onclick="dlgRegistro(' + q + ',\'parcial\')">Parcial</button>');
+  if (s === 'execucao' && !tf) b.push('<button class="btn sm" onclick="atividadeAcao(' + q + ',\'espera\')">Espera técnica</button>');
+  else if (s === 'espera') b.push('<button class="btn sm" onclick="atividadeAcao(' + q + ',\'retomar\')">Retomar</button>', '<button class="btn sm ok" onclick="atividadeAcao(' + q + ',\'concluir\')">Concluir</button>');
   else if (s === 'conferencia') b.push('<button class="btn sm ok" onclick="dlgConferir(' + a.os + ',' + a.id + ')">Conferir</button>');
-  else if (s === 'concluido') b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'reabrir\')">Reabrir</button>');
+  else if (s === 'concluido') b.push('<button class="btn sm" onclick="atividadeAcao(' + q + ',\'reabrir\')">Reabrir</button>', '<button class="btn sm" onclick="dlgRegistro(' + q + ',\'corrigir\')">Corrigir registro</button>');
   else if (s === 'resolucao') b.push('<button class="btn sm" disabled title="Aguardando resolução: resolva a pendência ou registre uma exceção">Iniciar</button>');
-  else b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'iniciar\')"' + (s === 'anterior' ? ' title="Há serviço anterior em aberto: confirme antes de iniciar"' : '') + '>Iniciar</button>');
-  if (s === 'resolucao' || s === 'anterior' || a.excecao) b.push('<button class="btn sm" onclick="dlgExcecao(' + a.id + ')">' + (a.excecao ? 'Exceção' : 'Liberar por exceção') + '</button>');
-  b.push('<button class="btn sm" onclick="dlgAtividade(' + a.os + ',' + a.id + ')" aria-label="Editar atividade">Editar</button>');
-  return '<div class="row" style="gap:4px;flex-wrap:nowrap">' + b.join('') + '</div>';
+  else if (s !== 'execucao') b.push('<button class="btn sm" onclick="atividadeAcao(' + q + ',\'iniciar\')"' + (s === 'anterior' ? ' title="Há serviço anterior em aberto: confirme antes de iniciar"' : '') + '>Iniciar</button>');
+  if (s !== 'concluido' && s !== 'conferencia' && s !== 'resolucao') b.push('<button class="btn sm" onclick="dlgRegistro(' + q + ',\'' + (s === 'execucao' || s === 'espera' ? 'concluir' : 'iniciar') + '\')" title="Informar quem executou, quando e por quê">Registrar…</button>');
+  if (s !== 'concluido' && s !== 'conferencia') b.push('<button class="btn sm" onclick="dlgReatribuir(' + q + ')">Reatribuir</button>');
+  if (!a.virtual && (s === 'resolucao' || s === 'anterior' || a.excecao)) b.push('<button class="btn sm" onclick="dlgExcecao(' + a.id + ')">' + (a.excecao ? 'Exceção' : 'Liberar por exceção') + '</button>');
+  if (!a.virtual) b.push('<button class="btn sm" onclick="dlgAtividade(' + a.os + ',' + a.id + ')" aria-label="Editar atividade">Editar</button>');
+  return '<div class="row" style="gap:4px;flex-wrap:wrap">' + b.join('') + '</div>';
 }
-window.atividadeAcao = function (id, acao, semPerguntar) {
+// tarefa do pátio ligada à atividade: o escritório registra nela (o celular do funcionário é opcional)
+function tarefaDe(a) { return a && a.tarefa && typeof TAR !== 'undefined' && TAR.ok ? TAR.lista.find(function (x) { return x.id === a.tarefa; }) || null : null; }
+window.tarefaDeAtividade = tarefaDe;
+window.atividadeAcao = function (id, acao, semPerguntar, origem) {
   var a = N.getA(id); if (!a) return; var o = getOS(a.os), s = N.situAtividade(a), agora = new Date();
-  var im = N.impedimentos(a, o);
-  if ((acao === 'iniciar' || acao === 'concluir' || acao === 'retomar') && N.noPatio(a)) {
-    toast('Esta atividade é registrada pelo pátio: o responsável inicia e conclui no celular. Para mudar, troque o responsável na tarefa.', 1); return false;
-  }
+  var im = N.impedimentos(a, o), tf = tarefaDe(a);
   if ((acao === 'iniciar' || acao === 'concluir' || acao === 'retomar') && im.length) {
     toast('Aguardando resolução: ' + im[0].txt + '. Resolva a pendência ou registre uma exceção na ficha da OS.', 1); return false;
   }
@@ -185,11 +185,19 @@ window.atividadeAcao = function (id, acao, semPerguntar) {
     if ((dp.length || ae) && !confirm('Esta atividade ' + (dp.length ? 'depende de: ' + dp.map(function (x) { return N.tipoNome(x.tipo); }).join(', ') : ae) + '. Iniciar mesmo assim?')) return;
     var ocupado = a.resp && V2.ativ.find(function (x) { return x !== a && x.resp === a.resp && N.situExec(x) === 'execucao'; });
     if (ocupado && !semPerguntar && !confirm(N.nomeFunc(a.resp) + ' já está em outra atividade em execução (OS ' + ocupado.os + '). Iniciar também esta?')) return;
-    a.situ = 'execucao'; a.ini = a.ini || agora; N.hist(a, 'Iniciada');
+  }
+  // atividade ligada a uma tarefa do pátio: o escritório registra na própria tarefa, em nome do responsável
+  if (tf && (acao === 'iniciar' || acao === 'concluir' || (acao === 'retomar' && tf.situacao === 'pendente'))) {
+    if (!tf.responsavel) { dlgRegistro(id, acao === 'concluir' ? 'concluir' : 'iniciar', origem); return null; } // precisa dizer quem executou
+    return registrarAtividade(id, acao === 'retomar' ? 'iniciar' : acao, { executor: tf.responsavel, origem: origem || 'escritorio' });
+  }
+  if (tf && acao === 'reabrir' && tf.situacao === 'concluida') { reabrirTarefa(tf.id); return null; }
+  if (acao === 'iniciar') {
+    a.situ = 'execucao'; a.ini = a.ini || agora; histRegistro(a, 'Iniciada', { exec: a.resp ? N.nomeFunc(a.resp) : null, execEm: agora, origem: origem || 'escritorio' });
     var alvo = TIPO_ETAPA(a.tipo); if (alvo != null && ORDEM.indexOf(alvo) > ORDEM.indexOf(et(o)) && et(o) !== 10) { moverEtapaSilencioso(o, alvo); }
   } else if (acao === 'concluir') {
     var ponto = (N.cfg().checkpoints || {})[a.tipo];
-    a.situ = ponto ? 'conferencia' : 'concluida'; a.fim = agora; N.hist(a, ponto ? 'Executada; aguardando conferência' : 'Concluída');
+    a.situ = ponto ? 'conferencia' : 'concluida'; a.fim = agora; a.progresso = 100; histRegistro(a, ponto ? 'Executada; aguardando conferência' : 'Concluída', { exec: a.resp ? N.nomeFunc(a.resp) : null, execEm: agora, origem: origem || 'escritorio' });
   } else if (acao === 'espera') {
     var h = prompt('Espera técnica (secagem, cura…). Por quantas horas? Deixe vazio se não souber.', '');
     if (h === null) return; a.situ = 'espera'; a.esperaAte = +h > 0 ? new Date(agora.getTime() + (+String(h).replace(',', '.')) * 36e5) : null; N.hist(a, 'Espera técnica' + (a.esperaAte ? ' até ' + fdhc(a.esperaAte) : ''));
@@ -197,6 +205,88 @@ window.atividadeAcao = function (id, acao, semPerguntar) {
   } else if (acao === 'reabrir') { a.situ = 'pendente'; a.fim = null; N.hist(a, 'Reaberta'); }
   o.hist.push({ dt: agora, quem: quem(), txt: N.tipoNome(a.tipo) + ': ' + { iniciar: 'iniciada', concluir: 'concluída', espera: 'em espera técnica', retomar: 'retomada', reabrir: 'reaberta' }[acao] });
   refresh(); toast('Atividade atualizada'); return true;
+};
+/* ---------- registro pelo escritório (em nome de quem executou) ---------- */
+var NOMES_ACAO = { iniciar: 'Registrar início', concluir: 'Registrar conclusão', parcial: 'Conclusão parcial', corrigir: 'Corrigir registro' };
+var NOMES_ORIGEM = { escritorio: 'escritório', terminal: 'terminal da oficina', patio: 'celular do pátio', fila_offline: 'celular (enviado depois, sem internet)' };
+window.NOMES_ORIGEM = NOMES_ORIGEM;
+function histRegistro(a, txt, x) { a.hist = a.hist || []; a.hist.push(Object.assign({ dt: new Date(), quem: quem(), txt: txt }, x || {})); }
+// justificativa obrigatória: correção, hora passada (mais de 30 min), executor externo ou outra pessoa que não o responsável
+function precisaJustificar(acao, quando, outro) { return acao === 'corrigir' || Date.now() - quando.getTime() > 30 * 60000 || outro; }
+function isoLocal(d) { var z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 16); }
+function opcoesExecutor(a, tf) {
+  if (tf) return TAR.equipe.filter(function (u) { return u.papel === 'patio' && u.ativo && (u.funcoes || []).indexOf(tf.funcao_id) >= 0; })
+    .map(function (u) { return '<option value="u:' + u.id + '"' + (u.id === tf.responsavel ? ' selected' : '') + '>' + esc(u.nome) + (u.id === tf.responsavel ? ' (responsável)' : '') + '</option>'; }).join('');
+  return N.funcAtivos().filter(function (f) { return f.tipo !== 'parceiro' && (N.podeFazer(f, a.tipo) || f.id === a.resp); })
+    .map(function (f) { return '<option value="f:' + f.id + '"' + (f.id === a.resp ? ' selected' : '') + '>' + esc(f.nome) + (f.id === a.resp ? ' (responsável)' : '') + '</option>'; }).join('');
+}
+window.dlgRegistro = function (id, acao, origem) {
+  var a = N.getA(id); if (!a) return; var tf = tarefaDe(a), ag = new Date();
+  var ops = opcoesExecutor(a, tf);
+  showDlg(NOMES_ACAO[acao] + ' · ' + esc(N.tipoNome(a.tipo)) + ' · OS ' + a.os,
+    '<p class="sm mu">Registrado pelo escritório em nome de quem executou. O histórico guarda quem executou, quando, quem registrou e a origem' + (tf ? '; a tarefa no celular do funcionário é atualizada junto' : '') + '.</p><div class="fg">' +
+    fld('Quem executou *', '<select id="rg_exe" onchange="$(\'rg_extw\').style.display=this.value===\'ext\'?\'\':\'none\'">' + (ops || '') + '<option value="ext">Executor externo (parceiro, freelancer)…</option></select>') +
+    '<div id="rg_extw" style="display:' + (ops ? 'none' : '') + '">' + fld('Nome do executor externo', '<input id="rg_ext" maxlength="80" placeholder="Ex.: polidor parceiro">') + '</div>' +
+    fld(acao === 'iniciar' ? 'Início da execução *' : acao === 'parcial' ? 'Até quando (execução) *' : 'Conclusão da execução *', '<input id="rg_q" type="datetime-local" value="' + isoLocal(acao === 'corrigir' && a.fim ? new Date(a.fim) : ag) + '" max="' + isoLocal(new Date(ag.getTime() + 5 * 60000)) + '">') +
+    (acao === 'parcial' ? fld('Quanto foi feito (%) *', '<input id="rg_pr" inputmode="numeric" placeholder="1 a 99">') : '') +
+    (acao === 'concluir' || acao === 'parcial' ? fld('Observação', '<input id="rg_obs" maxlength="500">', 1) : '') +
+    fld('Justificativa', '<input id="rg_just" maxlength="300" placeholder="Obrigatória para correção, hora passada ou execução por outra pessoa">', 1) + '</div>',
+    '<button class="btn p" id="rg_b" onclick="salvarRegistro(' + (a.virtual ? '\'' + a.id + '\'' : a.id) + ',\'' + acao + '\',\'' + (origem || 'escritorio') + '\')">Registrar</button>');
+  if (!ops) $('rg_exe').value = 'ext';
+};
+window.salvarRegistro = function (id, acao, origem) {
+  var a = N.getA(id), tf = tarefaDe(a), ex = val('rg_exe'), q = new Date(val('rg_q'));
+  if (isNaN(q)) return toast('Informe a data e a hora da execução.', 1);
+  var d = { origem: origem, quando: q, justificativa: val('rg_just'), observacao: $('rg_obs') ? val('rg_obs') : '', progresso: $('rg_pr') ? +val('rg_pr') : null };
+  if (ex === 'ext') { d.externo = val('rg_ext'); if (!d.externo || d.externo.length < 2) return toast('Informe o nome do executor externo.', 1); }
+  else if (ex.indexOf('u:') === 0) d.executor = ex.slice(2); else d.func = +ex.slice(2);
+  var p = registrarAtividade(id, acao, d); if (p && p.then) { $('rg_b').disabled = true; p.then(function (ok) { if (ok) closeDlg(); else if ($('rg_b')) $('rg_b').disabled = false; }); } else if (p) closeDlg();
+};
+// registra uma ação do escritório. Com tarefa ligada: na tarefa (banco), depois na atividade. Sem tarefa: só na atividade.
+window.registrarAtividade = function (id, acao, d) {
+  var a = N.getA(id), o = getOS(a.os), tf = tarefaDe(a), quando = d.quando || new Date(), origem = d.origem || 'escritorio';
+  if (acao !== 'corrigir' && N.impedimentos(a, o).length) { toast('Aguardando resolução: ' + N.impedimentos(a, o)[0].txt + '. Resolva a pendência ou registre uma exceção.', 1); return false; }
+  if (acao === 'parcial' && !(d.progresso >= 1 && d.progresso <= 99)) { toast('Informe quanto foi feito (1 a 99%).', 1); return false; }
+  if (quando.getTime() > Date.now() + 5 * 60000) { toast('A hora da execução não pode estar no futuro.', 1); return false; }
+  var respU = tf ? tf.responsavel : null, outro = !!d.externo || (tf ? !!(respU && d.executor && d.executor !== respU) : !!(a.resp && d.func && d.func !== a.resp));
+  if (precisaJustificar(acao, quando, outro) && !(d.justificativa && d.justificativa.trim().length >= 3)) { toast('Informe a justificativa (correção, hora passada ou execução por outra pessoa).', 1); return false; }
+  var nomeExec = d.externo ? d.externo + ' (externo)' : tf ? nomeU(d.executor || respU) : d.func ? N.nomeFunc(d.func) : a.resp ? N.nomeFunc(a.resp) : null;
+  var ponto = (N.cfg().checkpoints || {})[a.tipo];
+  var txt = { iniciar: 'Iniciada', concluir: ponto ? 'Executada; aguardando conferência' : 'Concluída', parcial: 'Conclusão parcial: ' + d.progresso + '%', corrigir: 'Registro corrigido' }[acao];
+  function local() {
+    if (acao === 'iniciar') { a.situ = 'execucao'; a.ini = quando; }
+    else if (acao === 'parcial') { a.situ = 'execucao'; a.ini = a.ini || quando; a.progresso = d.progresso; }
+    else if (acao === 'concluir') { a.situ = ponto ? 'conferencia' : 'concluida'; a.ini = a.ini || quando; a.fim = quando; a.progresso = 100; }
+    else { a.fim = quando; }
+    if (d.func) a.resp = d.func; else if (d.executor) a.resp = N.funcDoUsuario(d.executor) || a.resp;
+    a.externo = d.externo || null;
+    histRegistro(a, txt, { exec: nomeExec, execEm: quando, origem: origem, just: d.justificativa || null });
+    o.hist.push({ dt: new Date(), quem: quem(), txt: N.tipoNome(a.tipo) + ': ' + txt.toLowerCase() + (nomeExec ? ' (executou: ' + nomeExec + ', registrado pelo ' + NOMES_ORIGEM[origem] + ')' : '') });
+    if (acao === 'iniciar') { var alvo = TIPO_ETAPA(a.tipo); if (alvo != null && ORDEM.indexOf(alvo) > ORDEM.indexOf(et(o)) && et(o) !== 10) moverEtapaSilencioso(o, alvo); }
+  }
+  if (!tf) { local(); refresh(); toast('Registro salvo'); return true; }
+  var args = { p_tarefa: tf.id, p_acao: acao, p_executor: d.executor || null, p_externo: d.externo || null, p_quando: quando.toISOString(),
+    p_justificativa: d.justificativa || null, p_observacao: d.observacao || null, p_progresso: acao === 'parcial' ? d.progresso : null, p_origem: origem };
+  if (!args.p_executor && !args.p_externo) args.p_executor = respU;
+  return rpc('registrar_tarefa_escritorio', args).then(function () { local(); toast('Registro salvo'); return atualizarTarefas(); }).then(function () { return true; }, function (e) {
+    toast(/PGRST202|42883|Could not find the function/i.test((e && (e.code + ' ' + e.message)) || '') ? 'Esta ação precisa da atualização do banco (registro pelo escritório). Fale com o suporte.' : erroAmigavel(e), 1); return false;
+  });
+};
+window.dlgReatribuir = function (id) {
+  var a = N.getA(id), tf = tarefaDe(a);
+  var ops = tf ? TAR.equipe.filter(function (u) { return u.papel === 'patio' && u.ativo && (u.funcoes || []).indexOf(tf.funcao_id) >= 0; }).map(function (u) { return '<option value="' + u.id + '"' + (u.id === tf.responsavel ? ' selected' : '') + '>' + esc(u.nome) + '</option>'; }).join('')
+    : N.funcAtivos().filter(function (f) { return N.podeFazer(f, a.tipo); }).map(function (f) { return '<option value="' + f.id + '"' + (f.id === a.resp ? ' selected' : '') + '>' + esc(f.nome) + (f.tipo === 'parceiro' ? ' (parceiro)' : '') + '</option>'; }).join('');
+  showDlg('Reatribuir · ' + esc(N.tipoNome(a.tipo)) + ' · OS ' + a.os, '<div class="fg">' + fld('Novo responsável', '<select id="ra_r"><option value="">— Sem responsável —</option>' + ops + '</select>') +
+    fld('Motivo', '<input id="ra_m" maxlength="300" placeholder="Ex.: funcionário de folga">', 1) + '</div>' + (tf && tf.situacao === 'em_andamento' ? '<p class="sm" style="color:var(--warn)">A tarefa está em andamento: ao reatribuir, ela volta para “a fazer” com o novo responsável.</p>' : ''),
+    '<button class="btn p" onclick="salvarReatribuir(' + (a.virtual ? '\'' + a.id + '\'' : a.id) + ')">Salvar</button>');
+};
+window.salvarReatribuir = function (id) {
+  var a = N.getA(id), o = getOS(a.os), tf = tarefaDe(a), r = val('ra_r'), mot = val('ra_m');
+  function local(fid) { var ant = a.resp; a.resp = fid; histRegistro(a, 'Reatribuída: ' + (ant ? N.nomeFunc(ant) : '—') + ' → ' + (fid ? N.nomeFunc(fid) : '—'), { just: mot || null, origem: 'escritorio' });
+    o.hist.push({ dt: new Date(), quem: quem(), txt: N.tipoNome(a.tipo) + ' reatribuída para ' + (fid ? N.nomeFunc(fid) : 'ninguém') + (mot ? ' (' + mot + ')' : '') }); }
+  if (!tf) { local(r ? +r : null); closeDlg(); refresh(); toast('Responsável atualizado'); return; }
+  rpc('designar_tarefa', { p_tarefa: tf.id, p_responsavel: r || null, p_motivo: mot || null }).then(function () { local(r ? N.funcDoUsuario(r) : null); closeDlg(); toast('Responsável atualizado'); return atualizarTarefas(); })
+    .catch(function (e) { toast(erroAmigavel(e), 1); });
 };
 window.dlgExcecao = function (id) {
   var a = N.getA(id), o = getOS(a.os), im = N.impedimentos(a, o, true), dp = N.depsPendentes(Object.assign({}, a, { excecao: null })), ae = N.aguardaEtapa(Object.assign({}, a, { excecao: null }), o);
@@ -348,7 +438,7 @@ window.salvarContato = function (id) {
   if (val('ct_prev')) { p.prev = parseD(val('ct_prev')); N.hist(p, 'Previsão alterada para ' + fd(p.prev)); }
   closeDlg(); refresh(); toast('Registrado');
 };
-N.soAdmin(['atividadeAcao', 'dlgExcecao', 'salvarExcecao', 'removerExcecao', 'definirPrioridade', 'gerarAtividades', 'dlgAtividade', 'salvarAtividade', 'excluirAtividade', 'dlgEditarOS', 'salvarEditarOS', 'dlgRecusa', 'salvarRecusa', 'desfazerRecusa',
+N.soAdmin(['dlgRegistro', 'salvarRegistro', 'registrarAtividade', 'dlgReatribuir', 'salvarReatribuir', 'atividadeAcao', 'dlgExcecao', 'salvarExcecao', 'removerExcecao', 'definirPrioridade', 'gerarAtividades', 'dlgAtividade', 'salvarAtividade', 'excluirAtividade', 'dlgEditarOS', 'salvarEditarOS', 'dlgRecusa', 'salvarRecusa', 'desfazerRecusa',
   'dlgPendencia', 'salvarPendencia', 'dlgResolver', 'dlgContato', 'salvarContato']);
 
 // a ficha da OS ganha a seção operacional logo depois dos dados do veículo

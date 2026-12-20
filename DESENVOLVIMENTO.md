@@ -115,6 +115,7 @@ O que precisa de banco e o que não precisa:
 | Levantamento inicial, entrada desconhecida, Central de Produção, Quadro, Aguardando resolução, indicadores básicos | **nenhuma mudança** | fase 1, sempre ligados |
 | Planejamento do dia, terminal, cabine, qualidade, peças, seguradoras, parceiros, encerramento, indicadores completos | nenhuma mudança | ligar em Configurações → Módulos (padrão: desligados) |
 | Pátio ver "Aguardando resolução" e o banco recusar iniciar/concluir tarefa impedida | `supabase/pendentes/20261222090000_impedimentos_patio.sql` | sem ela o pátio funciona como hoje (sem bloqueio) |
+| Escritório registrar tarefas do pátio em nome do funcionário; fila offline sem sobrescrever | `supabase/pendentes/20261223090000_registro_escritorio.sql` | depois da anterior; sem ela, atividades só do escritório funcionam |
 | Login próprio da TV | `supabase/pendentes/20261221090000_painel_oficina.sql` + publicar a função `admin` | sem ela, só a pré-visualização no escritório |
 
 Passos:
@@ -159,16 +160,43 @@ Resultado: sem dupla alocação; o lanterneiro fica na lanternagem; aviso "Sobre
 administrativos fora do planejamento.
 
 ### Testes (20/12/2026)
-- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` (novo) 60/0.
+- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` 59/0 · `teste_registro_escritorio.py` 58/0.
 - Em `teste_v2.py`, a conferência de impedimento parcial passou a considerar também pendência ligada a uma atividade
   (o modelo novo) e foi corrigida (comparava um campo inexistente, então um dos lados sempre passava).
 - SQL novo validado com o analisador do PostgreSQL (pglast). **Não executado em banco.**
+
+## Gestão completa pelo escritório (20/12/2026)
+A produção não depende do celular pessoal dos funcionários. O administrador pode, pela ficha da OS, pelo planejamento
+ou pelo terminal: iniciar em nome do responsável, registrar conclusão, conclusão parcial (%), corrigir um registro
+concluído, reatribuir, informar pendência e atualizar tarefas iniciadas pelo pátio (inclusive tarefas sem atividade
+planejada). Impedimentos, autorizações e dependências continuam valendo.
+
+Cada registro guarda: quem **executou** (funcionário ou executor externo, como polidor parceiro), **quando executou**,
+quem **registrou**, **quando registrou**, a **origem** (escritório, terminal, celular, celular enviado depois) e a
+**justificativa** — obrigatória para correção, hora passada (mais de 30 min) ou execução por outra pessoa. A
+justificativa fica numa tabela que o pátio não lê.
+
+Fila offline: o celular guarda a hora da ação; se o escritório mexeu na tarefa depois dessa hora, o banco recusa o
+registro antigo (P0410) e ele sai da fila com aviso, sem sobrescrever nada.
+
+Banco: `supabase/pendentes/20261223090000_registro_escritorio.sql` (depois de 20261222090000), com reversão sem perda.
+Sem essa migração, o botão de registro em tarefas do pátio avisa que precisa da atualização do banco; a fila do
+celular volta a enviar sem a hora (compatível com o banco atual).
+
+Demonstração: seletor de cenário ("Oficina completa" / "Equipe reduzida": lanterneiro que prepara e pinta, pintor que
+prepara, montador e desmontador, ajudante geral, dois administrativos, polidores parceiros sob agendamento, sem
+segundo pintor, 8h30 por dia). "Restaurar dados" mantém o cenário.
+
+Testes: `teste_registro_escritorio.py` (58 verificações).
 
 ### O que depende de banco de homologação (não testado de verdade)
 - A migração `20261222090000_impedimentos_patio.sql` rodando num PostgreSQL/Supabase real (sintaxe validada, execução não).
 - `iniciar_tarefa`/`concluir_tarefa` recusando com P0423 via API real e o texto chegando ao celular.
 - Regras de acesso (RLS) de `os_patio` com as colunas novas para os papéis `patio`, `painel` e anônimo.
 - A fila offline do pátio recebendo P0423 (o registro guardado é descartado com aviso, como já acontece com outros erros).
+- `registrar_tarefa_escritorio`, `iniciar_tarefa`/`concluir_tarefa` com `p_quando` e a recusa P0410 em PostgreSQL real
+  (inclusive dois aparelhos ao mesmo tempo: o `for update` serializa, mas precisa ser exercitado).
+- A troca da assinatura de `iniciar_tarefa`/`concluir_tarefa` (drop + create) com celulares abertos na versão antiga.
 - Painel da TV com login real (migração do painel + função `admin`).
 
 ## Manual rápido — administração
