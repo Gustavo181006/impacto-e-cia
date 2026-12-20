@@ -842,7 +842,8 @@ function menu(){return isAdm()?MENU:MENU_PATIO}
 var TAR={lista:[],equipe:[],funcoes:[],ok:false},OSP=[],EVT={};
 var SUGEST_FUNCAO={'funilaria':'Funileiro','lanternagem':'Funileiro','preparação':'Preparador','preparacao':'Preparador','pintura':'Pintor','polimento':'Polidor','montagem':'Montador','desmontagem':'Montador','elétrica':'Eletricista','eletrica':'Eletricista','lavagem':'Lavador','higienização':'Lavador','higienizacao':'Lavador'};
 var NOMES_SIT={pendente:['A fazer','mut'],em_andamento:['Em andamento','warn'],concluida:['Concluída','ok']};
-var NOMES_EVT={criada:'Tarefa criada',designada:'Designada para',trocada:'Responsável trocado para',liberada:'Liberada para a função',pegou:'Pegou a tarefa',iniciada:'Iniciou',concluida:'Concluiu',reaberta:'Reaberta'};
+var NOMES_EVT={criada:'Tarefa criada',designada:'Designada para',trocada:'Responsável trocado para',liberada:'Liberada para a função',pegou:'Pegou a tarefa',iniciada:'Iniciou',concluida:'Concluiu',reaberta:'Reaberta',parcial:'Conclusão parcial',corrigida:'Registro corrigido'};
+var ORIGEM_EVT={patio:'celular',fila_offline:'celular, enviado depois (sem internet)',escritorio:'escritório',terminal:'terminal da oficina'};
 function dt(x){return x?new Date(x):null}
 function hm(x){return x?x.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''}
 function fdhc(x){return x?fd(x).slice(0,5)+' '+hm(x):'—'}
@@ -878,21 +879,27 @@ function carregarPatio(){
  ]).then(function(r){
   [r[0],r[1],r[3]].forEach(function(x){if(x.error)throw x.error});
   TAR.lista=r[0].data.map(normTarefa);
-  OSP=r[1].data.map(function(o){o.entrada=dt(o.entrada);o.previsao=dt(o.previsao);o.desde_etapa=dt(o.desde_etapa);o.entregue=dt(o.entregue);return o});
+  OSP=r[1].data.map(function(o){o.entrada=dt(o.entrada);o.previsao=dt(o.previsao);o.desde_etapa=dt(o.desde_etapa);o.entregue=dt(o.entregue);if(o.etapa_x!=null)o.etapaX=o.etapa_x;return o});
   TAR.equipe=(r[2]||[]).map(function(u){u.ativo=true;return u});TAR.funcoes=r[3].data;TAR.ok=true;EVT={};
   var est=r[4];if(!est||!est.ativo||est.deve_trocar_senha){location.reload();return}
   USUARIO.funcoes=est.funcoes||[];USUARIO.nome=est.nome;
  });
 }
 function carregarEventos(osId){
- return sb.from('os_tarefa_eventos').select('*').eq('os_id',osId).order('criado_em').then(function(r){if(r.error)throw r.error;EVT[osId]=r.data.map(function(e){e.criado_em=dt(e.criado_em);return e})});
+ // justificativas: só o administrador lê (sem a migração de registro pelo escritório, a consulta falha e o histórico segue sem elas)
+ var js=isAdm()?sb.from('os_tarefa_justificativas').select('*').eq('os_id',osId).then(function(r){return r.error?[]:r.data},function(){return []}):Promise.resolve([]);
+ return Promise.all([sb.from('os_tarefa_eventos').select('*').eq('os_id',osId).order('criado_em'),js]).then(function(r){if(r[0].error)throw r[0].error;
+  EVT[osId]=r[0].data.map(function(e){e.criado_em=dt(e.criado_em);e.executado_em=dt(e.executado_em);var j=r[1].find(function(x){return x.evento_id===e.id});e.justificativa=j?j.texto:null;return e})});
 }
 function historicoTarefas(osId){
  var ev=EVT[osId];
  if(!ev){carregarEventos(osId).then(function(){if(curModal&&curModal.id===osId)reopen()}).catch(function(){});return '<p class="sm mu">Carregando…</p>'}
  if(!ev.length)return '<p class="sm mu">Nada registrado ainda.</p>';
  return '<div class="tw sm"><table><thead><tr><th>Quando</th><th>Tarefa</th><th>O que aconteceu</th><th>Quem</th></tr></thead><tbody>'+ev.slice().reverse().map(function(e){var t=TAR.lista.find(function(x){return x.id===e.tarefa_id});
-  return '<tr><td class="nw">'+fdhc(e.criado_em)+'</td><td>'+esc(t?t.descricao:'—')+'</td><td>'+esc(NOMES_EVT[e.tipo]||e.tipo)+(e.para&&e.tipo!=='pegou'?' '+esc(nomeU(e.para)):'')+(e.detalhe?'<br><span class="sm mu">'+esc(e.detalhe)+'</span>':'')+'</td><td class="nw">'+esc(nomeU(e.usuario))+'</td></tr>'}).join('')+'</tbody></table></div>';
+  // quem executou x quem registrou; hora da execução x hora do registro; origem; justificativa (administrador)
+  var exe=e.executor_externo?e.executor_externo+' (externo)':e.executado_por?nomeU(e.executado_por):null,outro=exe&&e.executado_por!==e.usuario;
+  var quando=e.executado_em&&Math.abs(e.executado_em-e.criado_em)>60000?fdhc(e.executado_em)+'<br><span class="sm mu">registrado '+fdhc(e.criado_em)+'</span>':fdhc(e.criado_em);
+  return '<tr><td class="nw">'+quando+'</td><td>'+esc(t?t.descricao:'—')+'</td><td>'+esc(NOMES_EVT[e.tipo]||e.tipo)+(e.para&&e.tipo!=='pegou'?' '+esc(nomeU(e.para)):'')+(outro?' · executou: <b>'+esc(exe)+'</b>':'')+(e.detalhe?'<br><span class="sm mu">'+esc(e.detalhe)+'</span>':'')+(e.justificativa?'<br><span class="sm">Justificativa: '+esc(e.justificativa)+'</span>':'')+'</td><td class="nw">'+esc(nomeU(e.usuario))+(e.origem?'<br><span class="sm mu">'+esc(ORIGEM_EVT[e.origem]||e.origem)+'</span>':'')+'</td></tr>'}).join('')+'</tbody></table></div>';
 }
 function fotosBtn(t){return t.fotos.length?' <a href="#" class="sm" onclick="verFotos('+t.id+');return false">📷 '+plural(t.fotos.length,'foto','fotos')+'</a>':''}
 function verFotos(id){
@@ -913,7 +920,7 @@ function tarefasOSHtml(osId){
  return '<div class="row sm mu" style="margin-bottom:8px">'+prog(Math.round(feitas/ts.length*100),feitas===ts.length)+'<span>'+feitas+' de '+ts.length+' concluídas</span></div><div class="tw"><table><thead><tr><th>#</th><th>Parte do serviço</th><th>Função</th><th>Responsável</th><th>Situação</th><th>Início</th><th>Fim</th><th></th></tr></thead><tbody>'+ts.map(function(t){
   var u=TAR.equipe.find(function(x){return x.id===t.responsavel}),alerta=t.responsavel&&t.situacao!=='concluida'&&(!u||!u.ativo||u.funcoes.indexOf(t.funcao_id)<0)?' <span class="b bad" title="Desativado ou sem esta função">⚠️ rever</span>':'';
   var acoes=t.situacao==='concluida'?'<button class="btn sm" onclick="reabrirTarefa('+t.id+')">Reabrir</button>':'<button class="btn sm" onclick="dlgDesignar('+t.id+')">'+(t.responsavel?'Trocar':'Designar')+'</button>'+(t.situacao==='pendente'?'<button class="btn sm" onclick="excluirTarefa('+t.id+')" aria-label="Excluir tarefa">🗑️</button>':'');
-  return '<tr><td>'+t.ordem+'</td><td><b>'+esc(t.descricao)+'</b>'+(t.observacao?'<br><span class="sm mu">“'+esc(t.observacao)+'”</span>':'')+fotosBtn(t)+'</td><td class="nw">'+esc(nomeF(t.funcao_id))+'</td><td class="nw">'+(t.responsavel?esc(nomeU(t.responsavel)):'<span class="mu">Livre para a função</span>')+alerta+'</td><td>'+sitB(t)+'</td><td class="nw">'+fdhc(t.iniciada_em)+'</td><td class="nw">'+fdhc(t.concluida_em)+'</td><td class="nw"><div class="row" style="gap:6px;flex-wrap:nowrap">'+acoes+'</div></td></tr>'}).join('')+'</tbody></table></div>';
+  return '<tr><td>'+t.ordem+'</td><td><b>'+esc(t.descricao)+'</b>'+(t.observacao?'<br><span class="sm mu">“'+esc(t.observacao)+'”</span>':'')+fotosBtn(t)+'</td><td class="nw">'+esc(nomeF(t.funcao_id))+'</td><td class="nw">'+(t.responsavel?esc(nomeU(t.responsavel)):'<span class="mu">Livre para a função</span>')+alerta+'</td><td>'+(typeof OSP!=='undefined'&&OSP&&impTarefa(t)?'<span class="b sit-resolucao" title="'+esc(impTarefa(t))+'">Aguardando resolução</span>':sitB(t))+'</td><td class="nw">'+fdhc(t.iniciada_em)+'</td><td class="nw">'+fdhc(t.concluida_em)+'</td><td class="nw"><div class="row" style="gap:6px;flex-wrap:nowrap">'+acoes+'</div></td></tr>'}).join('')+'</tbody></table></div>';
 }
 function opcoesResp(funcaoId,atual){
  var lista=TAR.equipe.filter(function(u){return u.papel==='patio'&&u.ativo&&u.funcoes.indexOf(+funcaoId)>=0});
@@ -968,16 +975,20 @@ function atualizarTarefasFundo(){var c=isAdm()?carregarTarefas():carregarPatio()
 /* ---------- Pátio ---------- */
 function getOSP(id){return OSP.find(function(o){return o.id===+id})}
 function atrasadoP(o){return o&&o.etapa<10&&o.previsao&&o.previsao<HOJE}
-function porPrazo(a,b){var x=getOSP(a.os_id),y=getOSP(b.os_id);return (atrasadoP(y)?1:0)-(atrasadoP(x)?1:0)||((x&&x.previsao||0)-(y&&y.previsao||0))||a.ordem-b.ordem}
+function porPrazo(a,b){var x=getOSP(a.os_id),y=getOSP(b.os_id);return (impTarefa(a)?1:0)-(impTarefa(b)?1:0)||(atrasadoP(y)?1:0)-(atrasadoP(x)?1:0)||((x&&x.previsao||0)-(y&&y.previsao||0))||a.ordem-b.ordem}
+// impedimento da tarefa (vem de os_patio: motivo genérico, sem descrição livre; o banco recusa iniciar/concluir)
+function impTarefa(t){var o=getOSP(t.os_id);if(!o||t.situacao==='concluida')return null;var l=o.tarefas_impedidas||[];
+ if(l.some(function(x){return x.id===t.id&&x.livre}))return null;if(o.impedimento)return o.impedimento;var x=l.find(function(x){return x.id===t.id&&x.motivo});return x?x.motivo:null}
 function cardTarefa(t,livre){
- var o=getOSP(t.os_id);if(!o)return '';var atr=atrasadoP(o),fila=FILA.some(function(f){return f.args.p_tarefa===t.id});
- var acoes=livre?'<button class="btn p" onclick="acaoTarefa(\'pegar\','+t.id+')">✋ Pegar tarefa</button>':
+ var o=getOSP(t.os_id);if(!o)return '';var atr=atrasadoP(o),fila=FILA.some(function(f){return f.args.p_tarefa===t.id}),imp=impTarefa(t);
+ var acoes=imp?'':livre?'<button class="btn p" onclick="acaoTarefa(\'pegar\','+t.id+')">✋ Pegar tarefa</button>':
   (t.situacao==='pendente'?'<button class="btn" onclick="acaoTarefa(\'iniciar\','+t.id+')">▶️ Iniciar</button>':'')+'<button class="btn ok" onclick="dlgConcluir('+t.id+')">✅ Concluir</button>';
- return '<div class="tcard'+(atr?' atr':t.situacao==='em_andamento'?' and':'')+'"><div class="row"><span class="placa">'+esc(o.placa||'—')+'</span><span class="sp"></span>'+(livre?'<span class="b">Livre</span>':sitB(t))+'</div>'+
+ return '<div class="tcard'+(imp?' imp':atr?' atr':t.situacao==='em_andamento'?' and':'')+'"><div class="row"><span class="placa">'+esc(o.placa||'—')+'</span><span class="sp"></span>'+(imp?'<span class="b sit-resolucao">Aguardando resolução</span>':livre?'<span class="b">Livre</span>':sitB(t))+'</div>'+
+  (imp?'<div class="al bad imp-mot">⏸️ '+esc(imp)+'. Aguarde a liberação do escritório.</div>':'')+
   '<div class="tv">'+esc(o.veiculo||'')+(o.cor&&o.cor!=='—'?' · '+esc(o.cor):'')+' · OS '+o.id+'</div><div class="tt">'+esc(t.descricao)+' <span class="b mut">'+esc(nomeF(t.funcao_id))+'</span></div>'+
   '<div class="sm '+(atr?'':'mu')+'"'+(atr?' style="color:var(--bad);font-weight:700"':'')+'>'+(atr?'⏰ Atrasado · ':'')+'Prazo do carro: '+fd(o.previsao)+' · '+esc(nomeEtapa(o))+'</div>'+
   (function(){var r=resumoPecas(o.pecas||[]);return r.falta?'<div class="al warn" style="margin:2px 0 0">🚚 Peças: '+r.chegaram+' de '+r.total+' chegaram</div>':o.etapa===1?'<div class="al warn" style="margin:2px 0 0">🔩 Carro aguardando peças</div>':''})()+
-  (t.iniciada_em?'<div class="sm mu">Iniciada em '+fdhc(t.iniciada_em)+'</div>':'')+(fila?'<div class="al warn" style="margin:2px 0 0">📶 Registro guardado neste celular, aguardando internet</div>':'')+
+  (t.iniciada_em?'<div class="sm mu">Iniciada em '+fdhc(t.iniciada_em)+(t.origem==='escritorio'||t.origem==='terminal'?' · registrado pelo escritório':'')+'</div>':'')+(t.progresso>0&&t.progresso<100?'<div class="sm">Parcial: '+t.progresso+'% feito</div>':'')+(fila?'<div class="al warn" style="margin:2px 0 0">📶 Registro guardado neste celular, aguardando internet</div>':'')+
   '<div class="acoes">'+acoes+'<button class="btn" onclick="abrirOSP('+o.id+')">Ver carro</button></div></div>';
 }
 PG.tarefas=function(){
@@ -994,14 +1005,14 @@ PG.osp=function(){
  var l=OSP.filter(function(o){return o.etapa<10}).sort(function(a,b){return (atrasadoP(b)?1:0)-(atrasadoP(a)?1:0)||((a.previsao||0)-(b.previsao||0))});
  var h=head('OS em andamento',plural(l.length,'carro na oficina','carros na oficina')+'. Toque em um carro para ver as partes do serviço e quem faz cada uma.');
  h+='<div class="tlist">'+(l.length?l.map(function(o){var ts=tarefasDaOS(o.id),f=ts.filter(function(t){return t.situacao==='concluida'}).length;
-  return '<div class="tcard'+(atrasadoP(o)?' atr':'')+'" role="button" tabindex="0" onclick="abrirOSP('+o.id+')" style="cursor:pointer"><div class="row"><span class="placa">'+esc(o.placa||'—')+'</span><span class="sp"></span><span class="b">'+esc(nomeEtapa(o))+'</span></div><div class="tv">'+esc(o.veiculo||'')+(o.cor&&o.cor!=='—'?' · '+esc(o.cor):'')+' · OS '+o.id+'</div><div class="sm '+(atrasadoP(o)?'':'mu')+'"'+(atrasadoP(o)?' style="color:var(--bad);font-weight:700"':'')+'>'+(atrasadoP(o)?'⏰ Atrasado · ':'')+'Prazo: '+fd(o.previsao)+'</div>'+
+  return '<div class="tcard'+(atrasadoP(o)?' atr':'')+'" role="button" tabindex="0" onclick="abrirOSP('+o.id+')" style="cursor:pointer"><div class="row"><span class="placa">'+esc(o.placa||'—')+'</span><span class="sp"></span>'+(o.impedimento?'<span class="b sit-resolucao">'+esc(o.impedimento)+'</span> ':'')+'<span class="b">'+esc(nomeEtapa(o))+'</span></div><div class="tv">'+esc(o.veiculo||'')+(o.cor&&o.cor!=='—'?' · '+esc(o.cor):'')+' · OS '+o.id+'</div><div class="sm '+(atrasadoP(o)?'':'mu')+'"'+(atrasadoP(o)?' style="color:var(--bad);font-weight:700"':'')+'>'+(atrasadoP(o)?'⏰ Atrasado · ':'')+'Prazo: '+fd(o.previsao)+'</div>'+
   (ts.length?'<div class="row sm mu">'+prog(Math.round(f/ts.length*100),f===ts.length)+'<span>'+f+' de '+ts.length+' partes</span></div><ul class="tl-mini">'+ts.map(function(t){return '<li class="'+t.situacao+'">'+esc(t.descricao)+' · <span class="mu">'+(t.responsavel?esc(nomeU(t.responsavel)):'livre')+'</span></li>'}).join('')+'</ul>':'<div class="sm mu">Tarefas ainda não definidas.</div>')+'</div>'}).join(''):'<div class="card empty" style="grid-column:1/-1">Nenhum carro em andamento.</div>')+'</div>';
  return h;
 };
 function abrirOSP(id){
  var o=getOSP(id);if(!o)return;curModal={k:'osp',id:o.id};var ts=tarefasDaOS(o.id);
  var info='<div class="info">'+[['Placa',esc(o.placa||'—')],['Veículo',esc(o.veiculo||'—')],['Cor',esc(o.cor||'—')],['Etapa',esc(nomeEtapa(o))],['Entrada',o.entrada?fd(o.entrada):'<span class="b warn">Entrada desconhecida</span>'],['Prazo',fd(o.previsao)+(atrasadoP(o)?' ⚠️':'')]].map(function(x){return '<div><small>'+x[0]+'</small><b>'+x[1]+'</b></div>'}).join('')+'</div>';
- var tab=ts.length?'<div class="tw"><table><thead><tr><th>Parte do serviço</th><th>Função</th><th>Responsável</th><th>Situação</th><th>Início</th><th>Fim</th></tr></thead><tbody>'+ts.map(function(t){return '<tr><td><b>'+esc(t.descricao)+'</b>'+(t.observacao?'<br><span class="sm mu">“'+esc(t.observacao)+'”</span>':'')+fotosBtn(t)+'</td><td>'+esc(nomeF(t.funcao_id))+'</td><td>'+(t.responsavel?esc(nomeU(t.responsavel)):'<span class="mu">Livre</span>')+'</td><td>'+sitB(t)+'</td><td class="nw">'+fdhc(t.iniciada_em)+'</td><td class="nw">'+fdhc(t.concluida_em)+'</td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">O administrador ainda não definiu as tarefas deste carro.</div>';
+ var tab=ts.length?'<div class="tw"><table><thead><tr><th>Parte do serviço</th><th>Função</th><th>Responsável</th><th>Situação</th><th>Início</th><th>Fim</th></tr></thead><tbody>'+ts.map(function(t){return '<tr><td><b>'+esc(t.descricao)+'</b>'+(t.observacao?'<br><span class="sm mu">“'+esc(t.observacao)+'”</span>':'')+fotosBtn(t)+'</td><td>'+esc(nomeF(t.funcao_id))+'</td><td>'+(t.responsavel?esc(nomeU(t.responsavel)):'<span class="mu">Livre</span>')+'</td><td>'+(typeof OSP!=='undefined'&&OSP&&impTarefa(t)?'<span class="b sit-resolucao" title="'+esc(impTarefa(t))+'">Aguardando resolução</span>':sitB(t))+'</td><td class="nw">'+fdhc(t.iniciada_em)+'</td><td class="nw">'+fdhc(t.concluida_em)+'</td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">O administrador ainda não definiu as tarefas deste carro.</div>';
  var serv=o.servicos.length?'<ul style="margin:0;padding-left:20px">'+o.servicos.map(function(s){return '<li>'+esc(s)+'</li>'}).join('')+'</ul>':'<p class="mu">Nenhum serviço descrito.</p>';
  var pc=o.pecas.length?chipsPecas(o.pecas)+'<ul style="margin:0;padding-left:20px">'+o.pecas.map(function(p){return '<li>'+esc(p.nome)+' · '+esc(p.qtd)+' un. <span class="b mut">'+esc(p.origem||'Oficina')+'</span> '+(pecaChegou(p)?'<span class="b ok">chegou'+(p.chegouEm?' '+fd(new Date(p.chegouEm)):'')+'</span>':'<span class="b warn">aguardando</span>')+'</li>'}).join('')+'</ul>':'<p class="mu">Nenhuma peça vinculada.</p>';
  showModal('🚗 '+esc(o.placa||'')+' · '+esc(o.veiculo||''),info+'<div class="card mt"><h2>Partes do serviço e responsáveis</h2>'+tab+'</div><div class="grid g2 mt"><div class="card"><h2>Serviços pedidos</h2>'+serv+'</div><div class="card"><h2>Peças</h2>'+pc+'</div></div><div class="card mt"><h2>Histórico</h2>'+historicoTarefas(o.id)+'</div>','',true);
@@ -1023,7 +1034,8 @@ function acaoTarefa(acao,id,extra){
  var args={p_tarefa:id};if(acao==='concluir'){args.p_observacao=(extra&&extra.obs)||null;args.p_fotos=(extra&&extra.fotos)||[]}
  return rpc(acao+'_tarefa',args).then(function(){toast(acao==='pegar'?'Tarefa é sua agora':acao==='iniciar'?'Tarefa iniciada':'Tarefa concluída');return atualizarTarefas()}).catch(function(e){
   if(semRede(e)&&!(args.p_fotos&&args.p_fotos.length)){
-   FILA.push({acao:acao,args:args,em:Date.now()});gravarFila();
+   // a hora da ação vai junto: se o escritório mexer na tarefa depois, o banco recusa este registro antigo (não sobrescreve)
+   FILA.push({acao:acao,args:Object.assign({p_quando:new Date().toISOString()},args),em:Date.now()});gravarFila();
    var t=TAR.lista.find(function(x){return x.id===id});
    if(t){if(acao==='pegar')t.responsavel=USUARIO.id;if(acao==='iniciar'){t.situacao='em_andamento';t.iniciada_em=new Date()}if(acao==='concluir'){t.situacao='concluida';t.concluida_em=new Date();t.concluida_por=USUARIO.id}}
    refreshSemSalvar();toast('Sem internet: o registro ficou guardado neste celular e será enviado quando a conexão voltar.');return;
@@ -1035,7 +1047,9 @@ var processandoFila=false;
 function processarFila(manual){
  if(processandoFila||!FILA.length||!USUARIO||isAdm())return;processandoFila=true;
  var item=FILA[0];
- rpc(item.acao+'_tarefa',item.args).then(function(){FILA.shift();gravarFila();processandoFila=false;if(FILA.length)processarFila();else{toast('Registros guardados foram enviados');atualizarTarefas()}},
+ var semHora=function(e){return /PGRST202|42883|Could not find the function/i.test((e&&(e.code+' '+e.message))||'')};
+ // banco ainda sem a migração de registro pelo escritório: envia sem a hora (comportamento anterior)
+ rpc(item.acao+'_tarefa',item.args).catch(function(e){if(item.args.p_quando&&semHora(e)){var a=Object.assign({},item.args);delete a.p_quando;return rpc(item.acao+'_tarefa',a)}throw e}).then(function(){FILA.shift();gravarFila();processandoFila=false;if(FILA.length)processarFila();else{toast('Registros guardados foram enviados');atualizarTarefas()}},
   function(e){processandoFila=false;if(semRede(e)){if(manual)toast('Ainda sem internet.',1);return}
    FILA.shift();gravarFila();toast('Um registro guardado não pôde ser enviado: '+erroAmigavel(e),1);if(FILA.length)processarFila();else atualizarTarefas()});
 }

@@ -6,7 +6,7 @@
 (function () {
 'use strict';
 var N = window.V2N;
-var ROTACAO = 15000, ATUALIZA = 30000, SEM_CONEXAO = 120000;
+var T = window.TV_TEMPOS = { rotacao: 15000, atualiza: 30000, semConexao: 120000 }; // ajustável nos testes
 
 /* ---------- projeção (lista fechada de campos; nada além disto sai do escritório) ---------- */
 function projecao() {
@@ -37,7 +37,7 @@ window.projecaoPainel = projecao;
 /* ---------- publicação automática (escritório → painel) ---------- */
 var tPub = null, pubErro = null, pubUlt = null;
 function publicar() {
-  if (!isAdm() || !N.cfg().tvPublicar) return Promise.resolve();
+  if (!isAdm() || !N.cfg().tvPublicar || !N.moduloAtivo('tv')) return Promise.resolve();
   return rpc('publicar_painel', { p_dados: projecao() }).then(function () { pubUlt = new Date(); pubErro = null; }, function (e) {
     pubErro = /publicar_painel|function|404|PGRST202/i.test((e && (e.message || e.code)) || '') ? 'A migração do painel ainda não foi aplicada no banco (ver supabase/migrations).' : erroAmigavel(e);
   });
@@ -98,30 +98,44 @@ function telaAtencao(D) {
 var TELAS = [telaEquipe, telaVeiculos, telaAtencao];
 function desenhar() {
   var t = el(), agora = new Date(), D = dados;
-  var off = !ultOk || agora - ultOk > SEM_CONEXAO;
+  var off = falhou && (!ultOk || agora - ultOk > T.semConexao);
   var corpo = D ? TELAS[tela % TELAS.length](D) : '<div class="tv-bloco"><p class="tv-vazio">' + (fonte === 'servidor' ? 'Aguardando a primeira publicação do escritório…' : 'Carregando…') + '</p></div>';
   t.innerHTML = '<header class="tv-top"><div class="tv-logo">IC</div><div><h1>' + esc((D && D.empresa) || 'Impacto e Cia') + '</h1><div class="sub">Painel da oficina</div></div><span class="sp"></span>' +
     '<div><div class="tv-hora">' + hm(agora) + '</div><div class="tv-data">' + agora.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }) + '</div></div></header>' + corpo +
-    '<footer class="tv-rod"><span>' + (D ? 'Atualizado às ' + hm(new Date(D.gerado)) : '') + (off && D ? ' · <span class="off">Sem conexão: mostrando os últimos dados recebidos</span>' : '') + '</span><span>Tela ' + (tela % TELAS.length + 1) + ' de ' + TELAS.length + '</span><span>Desenvolvido por Gustavo Ferreira</span></footer>' +
+    '<footer class="tv-rod"><span>' + (D ? 'Atualizado às ' + hm(new Date(D.gerado)) : '') + (D && D.simulado ? ' · demonstração: publicação simulada do escritório' : '') + (off ? ' · <span class="off">Sem conexão' + (D ? ': mostrando os últimos dados recebidos' : '') + '</span>' : '') + '</span><span>Tela ' + (tela % TELAS.length + 1) + ' de ' + TELAS.length + '</span><span>Desenvolvido por Gustavo Ferreira</span></footer>' +
     '<button class="tv-sair" onclick="sairTV()">' + (fonte === 'local' ? 'Fechar pré-visualização' : 'Sair') + '</button>';
 }
+var falhou = false;
 function buscar() {
-  if (fonte === 'local') { dados = projecao(); ultOk = new Date(); return Promise.resolve(); }
-  return rpc('ler_painel').then(function (r) { if (r) dados = r; ultOk = new Date(); }, function () { /* mantém os últimos dados */ });
+  if (fonte === 'local') { dados = projecao(); ultOk = new Date(); falhou = false; return Promise.resolve(); }
+  return rpc('ler_painel').then(function (r) {
+    if (!r && window.DEMO && !dados) r = simularEscritorioDemo();
+    if (r) dados = r; ultOk = new Date(); falhou = false;
+  }, function () { falhou = true; /* mantém os últimos dados e avisa depois de alguns minutos */ });
 }
+// SÓ NA DEMONSTRAÇÃO: se o escritório fictício ainda não publicou, monta a mesma projeção que ele publicaria (dados fictícios
+// do próprio navegador), publica e limpa a memória. No sistema real o login do painel não tem como ler esses dados.
+function simularEscritorioDemo() {
+  var E = window.demoEscritorioSimulado; if (!E) return null;
+  try { aplicar(E.operacional(), {}); var p = projecao(); p.simulado = true; E.publicar(p); return p; }
+  catch (e) { return null; } finally { aplicar({}, {}); }
+}
+window.tvAtualizarAgora = function () { return buscar().then(desenhar); };
+window.addEventListener('online', function () { if (fonte) window.tvAtualizarAgora(); });
 function ligar(f) {
   fonte = f; tela = 0; pagVeic = 0; document.body.classList.add('modo-tv');
   buscar().then(desenhar);
   clearInterval(tRot); clearInterval(tAtu); clearInterval(tRel);
-  tRot = setInterval(function () { if (tela % TELAS.length === 1 && dados && dados.veiculos.length > 9 * (pagVeic + 1)) pagVeic++; else { tela++; pagVeic = 0; } desenhar(); }, ROTACAO);
-  tAtu = setInterval(function () { buscar().then(desenhar); }, ATUALIZA);
+  tRot = setInterval(function () { if (tela % TELAS.length === 1 && dados && dados.veiculos.length > 9 * (pagVeic + 1)) pagVeic++; else { tela++; pagVeic = 0; } desenhar(); }, T.rotacao);
+  tAtu = setInterval(function () { buscar().then(desenhar); }, T.atualiza);
   tRel = setInterval(function () { var h = $('tv') && $('tv').querySelector('.tv-hora'); if (h) h.textContent = hm(new Date()); }, 20000);
 }
 window.abrirTV = function () { if (!isAdm()) return; ligar('local'); };
 window.iniciarPainelTV = function () { ligar('servidor'); return Promise.resolve(); };
 window.sairTV = function () {
   clearInterval(tRot); clearInterval(tAtu); clearInterval(tRel); document.body.classList.remove('modo-tv');
-  if (fonte === 'servidor') return sair(); fonte = null; render();
+  var f = fonte; fonte = null; dados = null; ultOk = null; falhou = false; var t = $('tv'); if (t) t.innerHTML = '';
+  if (f === 'servidor') return sair(); render();
 };
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && fonte === 'local' && document.body.classList.contains('modo-tv')) sairTV(); });
 })();

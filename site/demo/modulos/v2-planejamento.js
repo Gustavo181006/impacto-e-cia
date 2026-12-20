@@ -50,9 +50,11 @@ function sugerir(d, manter) {
     if (saldo[i.func] != null) { saldo[i.func] -= +i.horas || 0; cont[i.func]++; }
   });
   // 2) o que já está em execução continua sendo a atividade atual de quem a faz
+  var naoAlocadas = [];
   todas.forEach(function (a) {
     if (usadas[a.id] || N.situExec(a) !== 'execucao' || !a.resp || saldo[a.resp] == null) return;
     var o = getOS(a.os); if (!o || !emProducao(o)) return;
+    var im = N.impedimentos(a, o); if (im.length) { usadas[a.id] = 1; naoAlocadas.push({ a: a, motivo: 'Aguardando resolução: ' + im[0].txt }); return; }
     var h = a.estH ? Math.max(0, +a.estH - horasFeitas(a)) : null;
     var jaAtual = itens.some(function (i) { return i.func === a.resp && i.papel === 'atual'; });
     itens.push({ func: a.resp, ativ: a.id, papel: jaAtual ? 'proxima' : 'atual', horas: h, porq: jaAtual ? 'Iniciada e interrompida: retomar depois da atual' : 'Já em execução', nota: 1 }); usadas[a.id] = 1; saldo[a.resp] -= h || 0; cont[a.resp]++;
@@ -66,20 +68,41 @@ function sugerir(d, manter) {
     return true;
   }).map(function (a) { var o = getOS(a.os), p = pontuar(a, o, todas); return { a: a, o: o, nota: p.nota, porq: p.porq }; })
     .sort(function (x, y) { return y.nota - x.nota || ((x.o.previsao || 9e15) - (y.o.previsao || 9e15)) || x.o.id - y.o.id; });
-  // 4) distribuição: cada pessoa recebe no máximo uma "atual", uma "próxima" e uma "alternativa" por rodada
-  var naoAlocadas = [];
-  cand.forEach(function (c) {
+  // 4) distribuição em duas passadas: primeiro cada um na sua função principal; só depois, quem sobrou com horas
+  //    recebe serviço de competência complementar (o lanterneiro que também pinta não sai da lanternagem por causa da pintura).
+  //    Atividade sem estimativa NÃO conta como zero hora: depois dela o saldo da pessoa fica incerto e o que vier entra só como alternativa.
+  var incerto = {};
+  itens.forEach(function (i) { if (i.horas == null && i.papel !== 'alternativa') incerto[i.func] = 1; });
+  function alocar(c, principalSo) {
     var a = c.a, h = a.estH ? Math.max(0, +a.estH - horasFeitas(a)) : null;
-    var aptos = func.filter(function (f) { return N.podeFazer(f, a.tipo) && (!a.resp || a.resp === f.id) && cont[f.id] < 3 && (h == null ? saldo[f.id] > 0 : saldo[f.id] >= Math.min(h, 1)); });
-    if (!aptos.length) { naoAlocadas.push({ a: a, motivo: a.resp ? N.nomeFunc(a.resp) + ' sem horas livres' : 'ninguém com essa competência e horas livres' }); return; }
-    // preferência: função principal > menos itens no dia > mais horas livres
-    aptos.sort(function (x, y) { return ((y.principal === a.tipo) - (x.principal === a.tipo)) || (cont[x.id] - cont[y.id]) || (saldo[y.id] - saldo[x.id]); });
-    var f = aptos[0], papel = cont[f.id] === 0 && !itens.some(function (i) { return i.func === f.id && i.papel === 'atual'; }) ? 'atual' : itens.some(function (i) { return i.func === f.id && i.papel === 'proxima'; }) ? 'alternativa' : 'proxima';
-    itens.push({ func: f.id, ativ: a.id, papel: papel, horas: h, porq: c.porq + (f.principal !== a.tipo ? ' · competência complementar' : ''), nota: Math.round(c.nota * 100) / 100 });
-    usadas[a.id] = 1; cont[f.id]++; if (h != null && papel !== 'alternativa') saldo[f.id] -= Math.min(h, saldo[f.id]);
-  });
-  return { itens: itens, naoAlocadas: naoAlocadas, gerado: new Date() };
+    var aptos = func.filter(function (f) { return N.podeFazer(f, a.tipo) && (!principalSo || f.principal === a.tipo || a.resp === f.id) && (!a.resp || a.resp === f.id) && cont[f.id] < 3 && (h == null ? saldo[f.id] > 0 : saldo[f.id] >= Math.min(h, 1)); });
+    if (!aptos.length) return false;
+    aptos.sort(function (x, y) { return ((incerto[x.id] ? 1 : 0) - (incerto[y.id] ? 1 : 0)) || (cont[x.id] - cont[y.id]) || (saldo[y.id] - saldo[x.id]); });
+    var f = aptos[0], temAtual = itens.some(function (i) { return i.func === f.id && i.papel === 'atual'; }), temProx = itens.some(function (i) { return i.func === f.id && i.papel === 'proxima'; });
+    var papel = incerto[f.id] ? 'alternativa' : !temAtual ? 'atual' : !temProx ? 'proxima' : 'alternativa';
+    var hoje = h == null || papel === 'alternativa' ? h : Math.min(h, saldo[f.id]), resto = h != null && papel !== 'alternativa' ? Math.round((h - hoje) * 10) / 10 : 0;
+    itens.push({ func: f.id, ativ: a.id, papel: papel, horas: hoje, horasTotal: h, porq: c.porq + (f.principal !== a.tipo ? ' · competência complementar' : '') + (resto > 0 ? ' · ' + N.h1(hoje) + ' hoje, ' + N.h1(resto) + ' no próximo dia' : '') + (incerto[f.id] ? ' · saldo incerto (há atividade sem estimativa): entra como alternativa' : ''), nota: Math.round(c.nota * 100) / 100 });
+    usadas[a.id] = 1; cont[f.id]++;
+    if (papel !== 'alternativa') { if (h == null) incerto[f.id] = 1; else saldo[f.id] -= hoje; }
+    return true;
+  }
+  cand.forEach(function (c) { alocar(c, true); });
+  cand.forEach(function (c) { if (!usadas[c.a.id] && !alocar(c, false)) naoAlocadas.push({ a: c.a, motivo: c.a.resp ? N.nomeFunc(c.a.resp) + ' sem horas livres' : 'ninguém com essa competência e horas livres' }); });
+  return { itens: itens, naoAlocadas: naoAlocadas, gerado: new Date(), carga: cargaPorSetor(d, cand.map(function (c) { return c.a; })) };
 }
+// demanda x capacidade por setor (para apontar gargalo): demanda = atividades liberadas do tipo; capacidade = quem tem o tipo
+// como função principal; quem só tem como complementar aparece à parte (pode ajudar, mas não é capacidade garantida)
+function cargaPorSetor(d, liberadas) {
+  if (!liberadas) { var ctx = N.contexto(); liberadas = V2.ativ.filter(function (a) { var o = getOS(a.os), s = o && emProducao(o) && N.situAtividade(a, ctx); return s === 'disponivel' || s === 'fila' || s === 'execucao'; }); }
+  var r = {};
+  liberadas.forEach(function (a) { var x = r[a.tipo] = r[a.tipo] || { tipo: a.tipo, est: 0, semEst: 0, n: 0, cap: 0, capComp: 0, quem: [], ajuda: [] }; x.n++; if (a.estH) x.est += Math.max(0, +a.estH - horasFeitas(a)); else x.semEst++; });
+  // ajuda de quem tem a competência como complementar = só as horas que sobram depois da demanda da própria função principal
+  N.funcAtivos().forEach(function (f) { var h = N.horasDisponiveis(f, d); if (!h) return;
+    var livre = Math.max(0, h - (r[f.principal] ? r[f.principal].est : 0));
+    Object.keys(r).forEach(function (k) { if (f.principal === k) { r[k].cap += h; r[k].quem.push(f.nome.split(' ')[0]); } else if ((f.comps || []).indexOf(k) >= 0) { r[k].capComp += livre; if (livre > 0) r[k].ajuda.push(f.nome.split(' ')[0]); } }); });
+  return Object.keys(r).map(function (k) { var x = r[k]; x.sobrecarga = x.est > x.cap + x.capComp || (x.cap + x.capComp === 0 && x.n > 0); return x; }).sort(function (a, b) { return b.sobrecarga - a.sobrecarga || (b.est - b.cap) - (a.est - a.cap); });
+}
+window.cargaPorSetor = cargaPorSetor;
 function horasFeitas(a) { return (a.regs || []).reduce(function (t, r) { return t + (+r.h || 0); }, 0); }
 function cabineCheia(d) { // a cabine está reservada (pintura, manutenção ou indisponível) durante toda a jornada do dia?
   var k = chave(d), j = N.jornadaPadrao(), ini = N.minutos(j.periodos[0][0]), fim = N.minutos(j.periodos[j.periodos.length - 1][1]), livre = fim - ini;
@@ -95,11 +118,20 @@ N.registrarPagina('plano', 'Planejamento do Dia', 1, function () {
     '<input type="date" class="inp sm" value="' + k + '" onchange="planoDia(this.value)" aria-label="Dia do planejamento">' +
     '<button class="btn" onclick="dlgSimular()">Simular transferência</button><button class="btn p" onclick="sugerirPlano()">Sugerir planejamento</button>');
   func = func.filter(function (f) { return f.principal || (f.comps || []).length; }); var semComp = N.funcAtivos().filter(function (f) { return func.indexOf(f) < 0; });
-  var tot = { teo: 0, disp: 0, parc: 0, plan: 0, reg: 0 };
+  var tot = { teo: 0, disp: 0, parc: 0, plan: 0, reg: 0, semEst: 0 };
   func.forEach(function (f) { if (f.tipo === 'parceiro') tot.parc += N.horasDisponiveis(f, d); else { tot.teo += N.horasTeoricas(f, d); tot.disp += N.horasDisponiveis(f, d); } tot.reg += N.horasRegistradas(f.id, d); });
-  if (p) p.itens.forEach(function (i) { if (i.papel !== 'alternativa') tot.plan += +i.horas || 0; });
-  h += '<div class="kpis">' + kpi('Capacidade teórica', N.h1(tot.teo), '', 'mut', 'jornada × equipe interna') + kpi('Disponível', N.h1(tot.disp), '', '', 'equipe interna, sem ausências e feriados' + (tot.parc ? ' · + ' + N.h1(tot.parc) + ' de parceiro agendado' : '')) +
-    kpi('Planejada', N.h1(tot.plan), '', 'pri', p ? 'só atividades com estimativa' : 'sem planejamento') + kpi('Registrada', N.h1(tot.reg), '', 'ok', 'horas informadas no fechamento') + '</div>';
+  var planInt = 0;
+  if (p) p.itens.forEach(function (i) { if (i.papel === 'alternativa') return; var f = N.getF(i.func); if (i.horas == null) tot.semEst++; else { tot.plan += +i.horas; if (!f || f.tipo !== 'parceiro') planInt += +i.horas; } });
+  var saldo = Math.max(0, tot.disp - planInt);
+  h += '<div class="kpis">' + kpi('Capacidade teórica', N.h1(tot.teo), '', 'mut', 'jornada × equipe interna') + kpi('Disponível antes do planejamento', N.h1(tot.disp), '', '', 'equipe interna, sem ausências e feriados' + (tot.parc ? ' · + ' + N.h1(tot.parc) + ' de parceiro agendado' : '')) +
+    kpi('Planejado com estimativa', N.h1(tot.plan), '', 'pri', p ? 'soma das durações informadas' : 'sem planejamento') +
+    kpi('Sem estimativa', p ? plural(tot.semEst, 'atividade', 'atividades') : '—', '', tot.semEst ? 'warn' : 'mut', tot.semEst ? 'duração desconhecida: não conta como zero' : 'todas com duração') +
+    kpi(tot.semEst ? 'Saldo provisório' : p && p.aprovado ? 'Disponibilidade confirmada' : 'Saldo estimado', p ? N.h1(saldo) : '—', '', tot.semEst ? 'warn' : p && p.aprovado ? 'ok' : 'pri', !p ? 'gere o planejamento' : tot.semEst ? 'incerto: não use para prometer serviço novo' : (p.aprovado ? 'plano aprovado, todas as atividades com estimativa' : 'vira confirmada ao aprovar')) +
+    kpi('Registrada', N.h1(tot.reg), '', 'ok', 'horas informadas no fechamento') + '</div>';
+  var carga = cargaPorSetor(d).filter(function (x) { return x.sobrecarga; });
+  if (carga.length) h += '<div class="al warn" style="display:block"><b>Sobrecarga por setor</b>' + carga.map(function (x) {
+    return '<div class="sm">' + esc(N.tipoNome(x.tipo)) + ': ' + N.h1(x.est) + ' estimadas' + (x.semEst ? ' + ' + plural(x.semEst, 'atividade sem estimativa', 'atividades sem estimativa') : '') + ' para ' + N.h1(x.cap) + ' de quem tem como função principal' + (x.quem.length ? ' (' + esc(x.quem.join(', ')) + ')' : '') +
+      (x.ajuda.length ? '. Ajuda possível sem prejudicar a própria função: ' + esc(x.ajuda.join(', ')) + ' (' + N.h1(x.capComp) + ')' : '') + '.</div>'; }).join('') + '</div>';
   if (!func.length) return h + N.vazio('Cadastre a equipe em Equipe → competências e disponibilidade.', '<button class="btn p" onclick="nav(\'equipe\')">Abrir Equipe</button>');
   h += '<div class="row" style="gap:8px;margin:4px 0 12px;flex-wrap:wrap">' + (p ? (p.aprovado ? '<span class="b ok">Aprovado em ' + fdhc(new Date(p.aprovado)) + '</span>' : '<span class="b warn">Proposta não aprovada</span>') +
     (p.encerrado ? ' <span class="b mut">Dia encerrado</span>' : '') : '<span class="b mut">Nenhum planejamento para este dia</span>') + '<span class="sp" style="flex:1"></span>' +
@@ -113,13 +145,16 @@ N.registrarPagina('plano', 'Planejamento do Dia', 1, function () {
 });
 function cartaoFunc(f, d, p) {
   var disp = N.horasDisponiveis(f, d), itens = p ? p.itens.filter(function (i) { return i.func === f.id; }) : [], au = N.ausencia(f, d);
-  var plan = itens.reduce(function (t, i) { return t + (i.papel !== 'alternativa' ? +i.horas || 0 : 0); }, 0), semEst = itens.filter(function (i) { return i.horas == null; }).length;
+  var plan = itens.reduce(function (t, i) { return t + (i.papel !== 'alternativa' ? +i.horas || 0 : 0); }, 0), semEst = itens.filter(function (i) { return i.horas == null && i.papel !== 'alternativa'; }).length;
   var motivo = disp ? '' : f.tipo === 'parceiro' ? 'parceiro sem agendamento neste dia' : au ? (au.tipo || 'ausente') : N.feriado(d) ? 'feriado' : [0, 6].indexOf(d.getDay()) >= 0 ? 'fim de semana' : f.dispFim && chave(d) > f.dispFim ? 'disponível até ' + fd(parseD(f.dispFim)) : f.dispIni && chave(d) < f.dispIni ? 'começa em ' + fd(parseD(f.dispIni)) : 'indisponível';
   var pend = itens.map(function (i) { var a = N.getA(i.ativ); return a ? N.impedimentos(a).length : 0; }).reduce(function (x, y) { return x + y; }, 0);
   return '<div class="pl-func' + (disp ? '' : ' indisp') + '"><header><div><b>' + esc(f.nome) + '</b><small>' + esc(N.tipoNome(f.principal) || f.cargo || '—') + ((f.comps || []).length ? ' · também ' + esc(f.comps.map(N.tipoNome).join(', ')) : '') + (f.tipo === 'parceiro' ? ' · parceiro' : '') + '</small></div>' +
-    '<span class="b ' + (disp ? 'ok' : 'mut') + '">' + (disp ? N.h1(disp) + ' livres' : esc(motivo)) + '</span></header>' +
+    '<span class="b ' + (disp ? 'ok' : 'mut') + '">' + (disp ? N.h1(disp) + ' disponíveis' : esc(motivo)) + '</span></header>' +
     (disp ? '<div class="cap" title="Planejado ' + N.h1(plan) + ' de ' + N.h1(disp) + '"><i style="width:' + Math.min(100, plan / disp * 100) + '%"></i>' + (plan > disp ? '<i class="over" style="width:' + Math.min(100, (plan - disp) / disp * 100) + '%"></i>' : '') + '</div>' +
-      '<div class="sm mu">Planejado ' + N.h1(plan) + (semEst ? ' + ' + plural(semEst, 'atividade', 'atividades') + ' sem estimativa' : '') + ' · restante ' + N.h1(Math.max(0, disp - plan)) + (pend ? ' · <span style="color:var(--bad)">' + plural(pend, 'pendência', 'pendências') + '</span>' : '') + '</div>' : '') +
+      '<div class="sm mu">Disponível ' + N.h1(disp) + ' · planejado com estimativa ' + N.h1(plan) + '</div>' +
+      (semEst ? '<div class="sm" style="color:var(--warn)">' + plural(semEst, 'atividade sem estimativa', 'atividades sem estimativa') + ' · saldo provisório ' + N.h1(Math.max(0, disp - plan)) + ' (incerto, não é garantia)</div>'
+        : itens.length ? '<div class="sm" style="color:var(--ok)">Saldo ' + (p && p.aprovado ? 'confirmado' : 'estimado') + ': ' + N.h1(Math.max(0, disp - plan)) + '</div>' : '') +
+      (pend ? '<div class="sm" style="color:var(--bad)">' + plural(pend, 'pendência', 'pendências') + '</div>' : '') : '') +
     (itens.length ? itens.sort(function (x, y) { return ['atual', 'proxima', 'alternativa'].indexOf(x.papel) - ['atual', 'proxima', 'alternativa'].indexOf(y.papel); }).map(function (i) { return itemPlano(i, d); }).join('') : (disp ? '<p class="sm mu" style="margin:0">Nada planejado.</p>' : '')) +
     (disp ? '<button class="btn sm" onclick="dlgAdicionarPlano(null,' + f.id + ')">+ Adicionar atividade</button>' : '') + '</div>';
 }
@@ -130,7 +165,7 @@ function itemPlano(i, d) {
     '<b>' + esc(N.tipoNome(a.tipo)) + (a.desc && a.desc !== N.tipoNome(a.tipo) ? ' — ' + esc(a.desc) : '') + '</b><span>' + N.rotuloOS(o) + (o.cor && o.cor !== '—' ? ' · ' + esc(o.cor) : '') + '</span>' +
     '<span class="row" style="gap:4px">' + chip(s) + (i.horas != null ? '<span class="b mut">' + N.h1(i.horas) + '</span>' : '<span class="b mut">sem estimativa</span>') + ((o.prioridade || 0) ? '<span class="b ' + (o.prioridade > 1 ? 'bad' : 'warn') + '">' + ['', 'alta', 'urgente'][o.prioridade] + '</span>' : '') + (atrasado(o) ? '<span class="b bad">atrasado</span>' : '') + '</span>' +
     (im.length ? '<span class="sm" style="color:var(--bad)">' + esc(im[0].txt) + '</span>' : '') + (i.porq ? '<span class="porq">' + esc(i.porq) + '</span>' : '') +
-    '<div class="acs">' + (s === 'execucao' ? '<button class="btn sm ok" onclick="atividadeAcao(' + a.id + ',\'concluir\')">Confirmar conclusão</button>' : s !== 'concluido' ? '<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'iniciar\')">Iniciar</button>' : '') +
+    '<div class="acs">' + (s === 'resolucao' ? '<span class="b sit-resolucao">Aguardando resolução</span>' : s === 'execucao' ? '<button class="btn sm ok" onclick="atividadeAcao(' + a.id + ',\'concluir\')">Confirmar conclusão</button>' : s !== 'concluido' ? '<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'iniciar\')">Iniciar</button>' : '') +
     '<button class="btn sm" onclick="dlgTrocarResp(' + a.id + ')">Trocar responsável</button><button class="btn sm" onclick="adiarPlano(' + a.id + ')">Adiar</button><button class="btn sm" onclick="dlgPendencia(' + a.os + ')">Informar pendência</button></div></div>';
 }
 window.planoDia = function (v) { diaPlano = parseD(v) || new Date(HOJE); render(); };
@@ -266,11 +301,13 @@ N.registrarPagina('terminal', 'Terminal da oficina', 1, function () {
   var p = plano(new Date(HOJE)), func = N.funcAtivos().filter(function (f) { return N.horasDisponiveis(f, HOJE) > 0 || V2.ativ.some(function (a) { return a.resp === f.id && N.situExec(a) === 'execucao'; }); });
   var h = head('Terminal da oficina', 'Tela simples para um computador ou tablet compartilhado: toque no nome e registre. Ninguém precisa usar o celular pessoal.');
   h += '<div class="tlist term">' + (func.length ? func.map(function (f) {
-    var atual = V2.ativ.find(function (a) { return a.resp === f.id && N.situExec(a) === 'execucao'; }), prox = p && p.itens.find(function (i) { var a = N.getA(i.ativ); return i.func === f.id && a && N.situExec(a) === 'pendente'; });
+    var atual = V2.ativ.find(function (a) { return a.resp === f.id && N.situExec(a) === 'execucao'; }), prox = p && p.itens.filter(function (i) { var a = N.getA(i.ativ); return i.func === f.id && a && N.situExec(a) === 'pendente'; })
+      .sort(function (x, y) { return N.impedimentos(N.getA(x.ativ)).length - N.impedimentos(N.getA(y.ativ)).length; })[0]; // liberadas primeiro
     var a = atual || (prox && N.getA(prox.ativ)), o = a && getOS(a.os);
     return '<div class="tcard"><div class="row"><b style="font-size:20px">' + esc(f.nome.split(' ')[0]) + '</b><span class="sp"></span>' + (atual ? chip('execucao') : '') + '</div>' +
       (a ? '<div class="tt">' + esc(N.tipoNome(a.tipo)) + '</div><div class="tv">' + esc(o.veiculo) + ' · ' + esc(o.placa) + ' · OS ' + o.id + '</div>' : '<div class="mu">Nada planejado agora.</div>') +
-      (a ? '<div class="acoes">' + (atual ? '<button class="btn ok" onclick="atividadeAcao(' + a.id + ',\'concluir\',true)">Concluir</button>' : '<button class="btn p" onclick="atividadeAcao(' + a.id + ',\'iniciar\')">Iniciar</button>') + '<button class="btn" onclick="dlgPendencia(' + a.os + ')">Informar problema</button></div>' : '') + '</div>';
+      (a && N.impedimentos(a, o).length ? '<div class="al bad" style="margin:4px 0 0">Aguardando resolução: ' + esc(N.impedimentos(a, o)[0].motivo || 'pendência') + '</div>' : '') +
+      (a ? '<div class="acoes">' + (N.impedimentos(a, o).length ? '' : atual ? '<button class="btn ok" onclick="atividadeAcao(' + a.id + ',\'concluir\',true,\'terminal\')">Concluir</button><button class="btn" onclick="dlgRegistro(' + a.id + ',\'parcial\',\'terminal\')">Parcial</button>' : '<button class="btn p" onclick="atividadeAcao(' + a.id + ',\'iniciar\',false,\'terminal\')">Iniciar</button>') + '<button class="btn" onclick="dlgPendencia(' + a.os + ')">Informar problema</button></div>' : '') + '</div>';
   }).join('') : N.vazio('Ninguém disponível hoje.')) + '</div>';
   return h;
 });
