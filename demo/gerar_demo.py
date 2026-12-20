@@ -24,6 +24,7 @@ TROCAS = [
     ('"../icones/', '"../../icones/', 2),
     ('"../shared/', '"../../shared/', 2),
     ("'../vendor/pdfjs/", "'../../vendor/pdfjs/", 2),
+    ('"../modulos/', '"../../modulos/', 6),
     ("location.href='../instalacao/'", "location.href='./'", 1),
     ("storageKey:'impacto-e-cia-sessao'", "storageKey:'icdemo-sessao-supabase'", 1),
     ("'ic-fila-'", "'icdemo-fila-'", 1),

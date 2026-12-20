@@ -12,7 +12,8 @@ OUT = tempfile.gettempdir()
 
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
-srv = socketserver.TCPServer(('127.0.0.1', 0), functools.partial(Q, directory=SITE)); PORTA = srv.server_address[1]
+socketserver.ThreadingTCPServer.daemon_threads = True
+srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), functools.partial(Q, directory=SITE)); PORTA = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 LOCAL = f'http://127.0.0.1:{PORTA}'
 BASE = LOCAL + '/demo/sistema/'
@@ -61,10 +62,11 @@ with sync_playwright() as pw:
     checar(D['atr'] >= 3 and D['noPrazo'] >= 8, f"serviços atrasados ({D['atr']}) e no prazo ({D['noPrazo']})")
     checar(D['etapas'].count(10) == 4, 'histórico de 4 serviços concluídos e entregues')
     checar(D['orcPend'] == 3 and D['recusado'], 'orçamentos aguardando autorização e um recusado (anotado na OS)')
-    checar(D['cli'] >= 15 and D['func'] == 10 and len(set(D['cargos'])) >= 6, 'clientes e equipe com cargos diferentes')
+    # 2.0: a semente ganhou um parceiro (equipe 11) e o login demo.painel (logins 10)
+    checar(D['cli'] >= 15 and D['func'] == 11 and len(set(D['cargos'])) >= 6, 'clientes e equipe com cargos diferentes')
     checar(D['est'] == 15 and D['baixo'] >= 3 and D['movs'] >= 10, 'estoque com itens abaixo do mínimo e movimentações')
     checar(D['pagar'] >= 10 and D['receber'] >= 8 and D['abertos'] >= 6, 'financeiro com contas a pagar, a receber e em aberto')
-    checar(D['rec'] == 6 and D['aval'] == 6 and D['tar'] >= 50 and D['equipe'] == 9, 'recibos, avaliações, tarefas do pátio e logins')
+    checar(D['rec'] == 6 and D['aval'] == 6 and D['tar'] >= 50 and D['equipe'] == 10, 'recibos, avaliações, tarefas do pátio e logins')
 
     telas = pg.evaluate("menu().map(function(m){return m[0]})") + ['acesso', 'senha']
     vazias = []

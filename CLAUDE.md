@@ -6,7 +6,7 @@ Projeto Supabase: `zztdgqxoafxkegabtdgx` (sa-east-1). Backups: repositório priv
 ## Regras que não podem ser quebradas
 - Nenhuma senha, chave secreta (secret/service_role) ou dado da oficina neste repositório (ele é PÚBLICO).
   Só a chave publishable em `site/config.js`.
-- Permissões no BANCO: o papel ('admin' | 'patio') vem da tabela `public.usuarios`, lido por `public.meu_papel()`
+- Permissões no BANCO: o papel ('admin' | 'patio'; 'painel' só depois da migração em `supabase/pendentes/`) vem da tabela `public.usuarios`, lido por `public.meu_papel()`
   (nulo se o usuário estiver desativado ou ainda não trocou a senha provisória). Toda tabela nova: RLS ligado +
   políticas por papel. Escrita do pátio só por funções (`pegar_tarefa`, `iniciar_tarefa`, `concluir_tarefa`).
 - O pátio nunca recebe cliente, telefone, sinistro, valores, custos, estoque ou finanças, nem chamando a API direto.
@@ -30,3 +30,8 @@ Mudanças de esquema: novo arquivo em `supabase/migrations/` + aplicar no projet
 `site/demo/` é uma cópia GERADA da tela (`python3 demo/gerar_demo.py`) que usa `site/demo/demo-supabase.js`, um banco
 simulado só no navegador (localStorage `icdemo-*`), sem rede e sem dados reais. Ao mudar `site/sistema/index.html`,
 gere de novo e rode `testes/teste_demo.py`. Nunca apontar a demonstração para o Supabase de produção.
+
+## Versão 2.0 (branch `dev/impacto-2.0`)
+Módulos em `site/modulos/` (ver `DESENVOLVIMENTO.md`). Dados novos em `operacional.V2` e `restrito.V2R`; `o.etapa` fica
+sempre 0–10 (etapas 11/12 em `o.etapaX`). Migrações ainda não aplicadas ficam em `supabase/pendentes/`.
+Testes: `testes/teste_telas.py`, `testes/teste_demo.py` e `testes/teste_v2.py` devem passar.

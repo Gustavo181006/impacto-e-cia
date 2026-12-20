@@ -23,7 +23,7 @@ const CHAVE_PUBLICA = (() => {
 const DOMINIO = 'impacto-e-cia.example.com'; // e-mail técnico dos logins (nunca recebe mensagens)
 const emailDe = (usuario: string) => `${usuario}@${DOMINIO}`;
 const RE_USUARIO = /^[a-z0-9._-]{3,30}$/;
-const PAPEIS = ['admin', 'patio'];
+const PAPEIS = ['admin', 'patio', 'painel']; // 'painel' só funciona depois da migração 20261221090000_painel_oficina
 const VALIDADE_PROVISORIA_H = 72;
 const MAX_FALHAS = 5;
 

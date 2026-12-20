@@ -7,7 +7,7 @@
    Os dados fictícios são criados na primeira visita, com datas relativas ao dia de hoje. */
 (function () {
   'use strict';
-  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', SEMENTE = 1;
+  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', SEMENTE = 2;
   var mem = {};
   function ler(k) { try { return localStorage.getItem(k); } catch (e) { return mem[k] || null; } }
   function gravar(k, v) { try { localStorage.setItem(k, v); } catch (e) { mem[k] = v; } }
@@ -62,7 +62,7 @@
     var p = papel(uid);
     if (t === 'usuarios') return DB.usuarios.filter(function (u) { return p === 'admin' || u.id === uid; }).map(pub);
     if (t === 'usuario_funcoes') return DB.usuario_funcoes.filter(function (f) { return p === 'admin' || f.usuario_id === uid; });
-    if (!p) return [];
+    if (!p || p === 'painel') return [];
     if (t === 'sistema_doc') return p === 'admin' ? ['operacional', 'restrito'].map(function (k) { return { chave: k, valor: DB.docs[k], versao: DB.versao }; }) : [];
     if (t === 'funcoes') return DB.funcoes;
     if (t === 'os_patio') return DB.os_patio;
@@ -126,7 +126,11 @@
       auditar(uid, u.papel, a.p_acao, a.p_alvo); return null;
     }
     if (!p) throw Erro('Sem permissão.', '42501', 403);
+    if (nome === 'equipe' && p === 'painel') throw Erro('Sem permissão.', '42501', 403); // como na migração do painel
     if (nome === 'equipe') return DB.usuarios.filter(function (x) { return x.ativo; }).map(function (x) { return { id: x.id, nome: x.nome, papel: x.papel, funcoes: funcoesDe(x.id) }; });
+    if (nome === 'publicar_painel') { if (p !== 'admin') throw Erro('Somente o administrador pode publicar o painel.', '42501', 403); DB.painel = { dados: a.p_dados || null, atualizado_em: agora() }; return null; }
+    if (nome === 'ler_painel') { if (p !== 'painel' && p !== 'admin') throw Erro('Sem permissão.', '42501', 403); return DB.painel ? DB.painel.dados : null; }
+    if (p === 'painel') throw Erro('O login do painel é só leitura.', '42501', 403);
     if (nome === 'salvar_sistema') {
       if (p !== 'admin') throw Erro('Somente o administrador pode alterar os dados.', '42501', 403);
       if (!a.p_operacional || typeof a.p_operacional !== 'object') throw Erro('Documento operacional inválido.');
@@ -261,7 +265,7 @@
       var nu = String(c.usuario || '').trim().toLowerCase(), nn = String(c.nome || '').trim(), np = String(c.papel || '');
       if (!RE_USUARIO.test(nu)) return [400, { erro: 'Usuário: use de 3 a 30 letras minúsculas, números, ponto, hífen ou sublinhado.' }];
       if (nn.length < 2 || nn.length > 80) return [400, { erro: 'Informe o nome completo (2 a 80 caracteres).' }];
-      if (['admin', 'patio'].indexOf(np) < 0) return [400, { erro: 'Papel inválido.' }];
+      if (['admin', 'patio', 'painel'].indexOf(np) < 0) return [400, { erro: 'Papel inválido.' }];
       var fs = np === 'patio' ? funcoesValidas(c.funcoes || []) : [];
       if (typeof fs === 'string') return [400, { erro: fs }];
       if (np === 'patio' && !fs.length) return [400, { erro: 'Escolha pelo menos uma função para o funcionário do pátio.' }];
@@ -281,7 +285,7 @@
     if (ac === 'alterar_usuario') {
       var mud = {};
       if (c.nome !== undefined) { var nome = String(c.nome).trim(); if (nome.length < 2 || nome.length > 80) return [400, { erro: 'Informe o nome completo (2 a 80 caracteres).' }]; if (nome !== alvo.nome) mud.nome = nome; }
-      var pp = c.papel === undefined ? alvo.papel : String(c.papel); if (['admin', 'patio'].indexOf(pp) < 0) return [400, { erro: 'Papel inválido.' }]; if (pp !== alvo.papel) mud.papel = pp;
+      var pp = c.papel === undefined ? alvo.papel : String(c.papel); if (['admin', 'patio', 'painel'].indexOf(pp) < 0) return [400, { erro: 'Papel inválido.' }]; if (pp !== alvo.papel) mud.papel = pp;
       var at = c.ativo === undefined ? alvo.ativo : c.ativo === true; if (at !== alvo.ativo) mud.ativo = at;
       if (alvo.id === eu.id && (mud.papel !== undefined || mud.ativo !== undefined)) return [400, { erro: 'Você não pode desativar nem mudar o papel do seu próprio login.' }];
       if (alvo.papel === 'admin' && alvo.ativo && (pp !== 'admin' || !at) && !DB.usuarios.some(function (y) { return y.id !== alvo.id && y.papel === 'admin' && y.ativo; }))
@@ -377,8 +381,8 @@
     var f = document.querySelector('#login form'); if (!f || f.querySelector('.demo-dica') || !document.getElementById('lg_u')) return;
     var d = document.createElement('div'); d.className = 'demo-dica';
     d.innerHTML = '<b>Ambiente de demonstração</b> com dados fictícios, salvos só neste navegador. Nada é enviado a ninguém.<br>' +
-      'Usuários: <b>demo.admin</b> (administrador geral, vê tudo) e <b>demo.patio</b> (pátio, pintor). Nos usuários de demonstração qualquer senha serve.<br>' +
-      '<button type="button" onclick="demoUsuario(\'demo.admin\')">Usar demo.admin</button><button type="button" onclick="demoUsuario(\'demo.patio\')">Usar demo.patio</button>';
+      'Usuários: <b>demo.admin</b> (administrador geral, vê tudo), <b>demo.patio</b> (pátio, pintor) e <b>demo.painel</b> (TV da oficina, só leitura; mostra o que o escritório publicou). Nos usuários de demonstração qualquer senha serve.<br>' +
+      '<button type="button" onclick="demoUsuario(\'demo.admin\')">Usar demo.admin</button><button type="button" onclick="demoUsuario(\'demo.patio\')">Usar demo.patio</button><button type="button" onclick="demoUsuario(\'demo.painel\')">Usar demo.painel (TV)</button>';
     var mb = f.querySelector('.mb'); if (mb) mb.insertBefore(d, mb.firstChild);
   }
   document.addEventListener('DOMContentLoaded', function () {
@@ -387,6 +391,12 @@
     if (top) { var tag = document.createElement('span'); tag.className = 'demo-tag'; tag.innerHTML = 'Demonstração · dados fictícios <button type="button" onclick="demoRestaurar()">Restaurar dados</button>'; top.insertBefore(tag, top.children[1] || null); }
     var L = document.getElementById('login'); if (L) { new MutationObserver(dicaLogin).observe(L, { childList: true, subtree: true }); dicaLogin(); }
   });
+
+  // tipo de serviço pelo texto (mesmas palavras-chave do sistema)
+  function tipoServ(s) { s = String(s).toLowerCase();
+    if (/desmont/.test(s)) return 'desmontagem'; if (/lantern|martelinho|funil|solda/.test(s)) return 'lanternagem'; if (/prepar|massa|lix/.test(s)) return 'preparacao';
+    if (/pint|retoque|verniz/.test(s)) return 'pintura'; if (/polim|vitrif|cristaliz/.test(s)) return 'polimento'; if (/higien|lavag|limpez/.test(s)) return 'higienizacao';
+    if (/troca|mont|alinham|friso|lanterna|retrovisor/.test(s)) return 'montagem'; return 'outro'; }
 
   /* ================= dados fictícios iniciais ================= */
   function semente() {
@@ -405,7 +415,8 @@
       ['demo-u-luis', 'luis.ferreira', 'Luís Ferreira', 'patio', [7], true, false],
       ['demo-u-andre', 'andre.rocha', 'André Rocha', 'patio', [6, 5], true, false],
       ['demo-u-bruno', 'bruno.alves', 'Bruno Alves', 'patio', [3], true, true],
-      ['demo-u-carla', 'carla.nunes', 'Carla Nunes', 'patio', [7], false, false]
+      ['demo-u-carla', 'carla.nunes', 'Carla Nunes', 'patio', [7], false, false],
+      ['demo-u-tv', 'demo.painel', 'TV da oficina', 'painel', [], true, false]
     ];
     var usuarios = U.map(function (u, i) {
       return { id: u[0], usuario: u[1], nome: u[2], papel: u[3], ativo: u[5], deve_trocar_senha: u[6], senha_provisoria_ate: u[6] ? iso(2, 18) : null,
@@ -421,7 +432,7 @@
       ['Diego Santos', 'Polidor', -520, 2700, 29], ['Luís Ferreira', 'Lavador', -300, 1900, 44], ['André Rocha', 'Lanternagem', -760, 3100, 22], ['Carla Nunes', 'Lavador', -400, 1900, 18]
     ].map(function (f, i) {
       var adm = dia(f[2]);
-      return { id: i + 1, nome: f[0], cargo: f[1], adm: adm.toISOString(), situ: i === 9 ? 'Desligado' : i === 6 ? 'Férias' : 'Ativo', prod: [92, 88, 95, 70, 90, 84, 81, 87, 78, 65][i],
+      return { id: i + 1, nome: f[0], cargo: f[1], adm: adm.toISOString(), situ: i === 9 ? 'Desligado' : 'Ativo',
         tarefas: f[4], salario: f[3], cpf: '—', tel: '(33) 90000-02' + String(10 + i), hist: ['Admitido(a) como ' + f[1] + ' (' + adm.getFullYear() + ')'] };
     });
 
@@ -468,7 +479,7 @@
       ['P-1015', 'Clipes de para-choque (pacote 50)', 8, 3, 34, 'Auto Peças Exemplo']
     ].map(function (p) { return { cod: p[0], nome: p[1], qtd: p[2], min: p[3], custo: p[4], forn: p[5], origem: 'Oficina' }; });
     var EQUIPE_ETAPA = { 3: 'Marcos Lima', 4: 'João Pereira', 5: 'Rafael Costa', 6: 'Diego Santos', 7: 'André Rocha', 8: 'Luís Ferreira' };
-    var OS = [], osFin = {}, MOVS = [], TAR = [], EVT = [], seqT = 0, seqE = 0, FIN = [], fin = 0;
+    var ocupadoT = {}, OS = [], osFin = {}, MOVS = [], TAR = [], EVT = [], seqT = 0, seqE = 0, FIN = [], fin = 0;
     var PECAS_OS = { 3: [['Para-choque dianteiro', 'Seguradora', false], ['Grade do para-choque', 'Seguradora', true]], 4: [['Tampa traseira', 'Seguradora', false], ['Emblema traseiro', 'Seguradora', false], ['Lanterna traseira direita', 'Cliente', true]],
       7: [['Lanterna traseira esquerda', 'Oficina', true]], 13: [['Retrovisor direito', 'Cliente', true]], 17: [['Capô', 'Seguradora', true]], 14: [['Moldura da porta', 'Seguradora', true]] };
     V.forEach(function (v, i) {
@@ -512,12 +523,13 @@
         var PARTES = [['Lanternagem', 1, 'demo-u-marcos', 3], ['Preparação', 2, 'demo-u-joao', 4], ['Pintura', 3, 'demo-u-rafael', 5], ['Polimento', 4, 'demo-u-diego', 6], ['Montagem', 5, 'demo-u-andre', 7], ['Lavagem e higienização', 7, 'demo-u-luis', 8]];
         PARTES.forEach(function (pa, j) {
           var etapaParte = pa[3], sit = e > etapaParte ? 'concluida' : e === etapaParte ? 'em_andamento' : 'pendente';
+          if (sit === 'em_andamento') { if (ocupadoT[pa[2]] || i === 8) sit = 'pendente'; else ocupadoT[pa[2]] = 1; } // uma tarefa em andamento por pessoa
           var livre = sit === 'pendente' && j % 2 === 1;
           var base = ent + 1 + j * Math.max(1, Math.floor(v[6] / 8));
-          var tt = { id: ++seqT, os_id: id, ordem: j + 1, descricao: pa[0] + ' — ' + v[9][Math.min(j, v[9].length - 1)].toLowerCase(), funcao_id: pa[1], responsavel: livre ? null : pa[2], situacao: sit,
+          var tt = { id: ++seqT, os_id: id, ordem: j + 1, descricao: pa[0] + (function () { var s = v[9].filter(function (x) { return tipoServ(x) === tipoServ(pa[0]); })[0]; return s ? ' — ' + s.toLowerCase() : ''; })(), funcao_id: pa[1], responsavel: livre ? null : pa[2], situacao: sit,
             iniciada_em: sit !== 'pendente' ? iso(Math.min(base, 0), 8, 10 + j) : null, concluida_em: sit === 'concluida' ? iso(Math.min(base + 1, 0), 16, 5 * j) : null, concluida_por: sit === 'concluida' ? pa[2] : null,
             observacao: sit === 'concluida' && j === 2 ? 'Cor conferida com o padrão do fabricante.' : null, fotos: [], criado_em: iso(ent, 9, 0), criado_por: ADM };
-          if (i === 7 && j === 0) { tt.situacao = 'em_andamento'; } // Hilux atrasada: lanternagem ainda em andamento
+          if (i === 7 && j === 0 && !ocupadoT['demo-u-marcos-h']) { tt.situacao = 'pendente'; tt.iniciada_em = null; } // Hilux atrasada: lanternagem ainda em andamento
           TAR.push(tt);
           var ev = function (tipo, quando, por, para, det) { EVT.push({ id: ++seqE, tarefa_id: tt.id, os_id: id, tipo: tipo, usuario: por, para: para || null, detalhe: det || null, criado_em: quando }); };
           ev('criada', tt.criado_em, ADM);
@@ -568,10 +580,81 @@
       ['👥', 'Cliente cadastrado: Henrique Prado', -4, 9, 30], ['⭐', 'Sérgio Barbosa avaliou com 5 estrelas', -2, 18, 0], ['📄', 'Advertência por atraso gerada para Bruno Alves', -2, 8, 50]]
       .map(function (a) { return { dt: iso(a[2], a[3], a[4]), ico: a[0], txt: a[1] }; });
 
-    var op = { OS: OS, ESTOQUE: ESTOQUE.map(function (p) { var c = Object.assign({}, p); delete c.custo; return c; }), FUNC: FUNC.map(function (f) { return { id: f.id, nome: f.nome, cargo: f.cargo, situ: f.situ }; }),
+    /* ---------- versão 2.0: atividades, pendências, cabine, qualidade, seguradoras, parceiros ---------- */
+    function util(n) { var x = new Date(H), k = 0; while (k < n) { x.setDate(x.getDate() + 1); if (x.getDay() > 0 && x.getDay() < 6) k++; } return x; }
+    function isoU(n, h, m) { var x = util(n); x.setHours(h, m || 0, 0, 0); return x.toISOString(); }
+    var ymd = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    // competências (equipe fictícia): o lanterneiro Marcos também pinta; André sai em 10 dias; Diego tem férias programadas
+    var COMP = { 3: ['pintura', ['preparacao']], 4: ['pintura', []], 5: ['lanternagem', ['pintura', 'desmontagem']], 6: ['preparacao', ['lixamento']], 7: ['polimento', []],
+      8: ['higienizacao', []], 9: ['lanternagem', ['montagem', 'desmontagem', 'eletrica']] };
+    FUNC.forEach(function (f) { var c = COMP[f.id]; if (c) { f.principal = c[0]; f.comps = c[1]; f.tipo = 'interno'; } });
+    FUNC[6].ausencias = [{ ini: ymd(util(3)), fim: ymd(util(7)), tipo: 'Férias' }];
+    FUNC[8].dispFim = ymd(util(10));
+    FUNC[2].usuario = 'demo-u-rafael'; FUNC[4].usuario = 'demo-u-marcos'; FUNC[5].usuario = 'demo-u-joao';
+    FUNC.push({ id: 11, nome: 'Polidor Parceiro Exemplo', cargo: 'Polidor (parceiro)', adm: iso(-90), situ: 'Ativo', tarefas: 0, salario: 0, cpf: '—', tel: '—', hist: ['Parceiro externo'], tipo: 'parceiro', principal: 'polimento', comps: [] });
+    var ORD = [0, 1, 2, 11, 3, 4, 5, 7, 6, 8, 12, 9, 10], EST = { desmontagem: 11, lanternagem: 3, lixamento: 4, preparacao: 4, pintura: 5, montagem: 7, polimento: 6, eletrica: 7, higienizacao: 8, conferencia: 12 };
+    var RESP = { desmontagem: 9, lanternagem: 5, preparacao: 6, pintura: 3, montagem: 9, polimento: 7, higienizacao: 8 }, EH = { lanternagem: 6, preparacao: 4, pintura: 5, montagem: 2, higienizacao: 1.5 };
+    var V2 = { cfg: { implantacao: ymd(dia(-3)), checkpoints: { pintura: true }, feriados: [] }, pend: [], ativ: [], cabine: [], plano: {}, qual: [], retrab: [], fech: [], agParc: [], seq: 1 };
+    function nid() { return V2.seq++; }
+    var emExec = {};
+    OS.forEach(function (o, i) {
+      if (i === 19) { o.comercial = { situ: 'recusado', dt: o.entregue, motivo: 'Cliente achou o valor alto' }; o.saida = o.entregue; }
+      if (i === 7) o.prioridade = 2; if (i === 10) o.prioridade = 1;
+      if (o.etapa === 10 && i !== 19) { var c = -V[i][6], lg = []; o.tempos.forEach(function (dd, k) { lg.push({ e: k, ini: iso(c), fim: iso(c + dd), quem: 'Paula Mendes' }); c += dd; }); o.log = lg; }
+      if (o.etapa < 2 || o.etapa > 8 || i === 19) return;
+      var tipos = {}; o.sol.forEach(function (s) { tipos[tipoServ(s)] = 1; });
+      if (tipos.pintura) { tipos.preparacao = 1; tipos.higienizacao = 1; } if (tipos.lanternagem) tipos.higienizacao = 1;
+      ['desmontagem', 'lanternagem', 'preparacao', 'pintura', 'montagem', 'polimento', 'higienizacao', 'outro'].forEach(function (tp) {
+        if (!tipos[tp]) return; var st = EST[tp], pos = st == null ? -1 : ORD.indexOf(st), atual = ORD.indexOf(o.etapa);
+        var situ = st == null ? 'pendente' : pos < atual ? 'concluida' : pos === atual ? 'execucao' : 'pendente';
+        if (situ === 'execucao' && (emExec[RESP[tp]] || i === 8)) situ = 'pendente'; // ninguém em dois carros ao mesmo tempo; Kwid parado pelo cliente
+        if (situ === 'execucao') emExec[RESP[tp]] = 1;
+        if (tp === 'polimento' && situ === 'execucao' && i === 12) situ = 'pendente'; // Toro: polimento aguarda o parceiro
+        var a = { id: nid(), os: o.id, tipo: tp, desc: o.sol.filter(function (s) { return tipoServ(s) === tp; }).join('; ') || '', resp: situ === 'pendente' && i % 3 === 0 ? null : RESP[tp] || null,
+          estH: i % 2 === 0 ? (EH[tp] || null) : null, situ: situ, deps: [], ordem: 0, regs: [], hist: [{ dt: o.entrada, quem: 'Paula Mendes', txt: 'Atividade criada' }] };
+        if (situ !== 'pendente') a.ini = iso(-Math.max(1, V[i][8]), 8, 0); if (situ === 'concluida') { a.fim = iso(-Math.max(0, V[i][8] - 1), 16, 0); if (a.resp) a.regs.push({ dt: a.fim, func: a.resp, h: a.estH || 4, tipo: 'registrado' }); }
+        var tf = TAR.find(function (x) { return x.os_id === o.id && tipoServ(x.descricao.split(' — ')[0]) === tp; });
+        if (tf) { a.tarefa = tf.id; if (tf.situacao === 'em_andamento') { a.situ = 'execucao'; } }
+        V2.ativ.push(a);
+      });
+    });
+    // levantamento inicial: dois carros que já estavam na oficina antes da implantação (entrada desconhecida)
+    [8, 13].forEach(function (i) { var o = OS[i]; o.entrada = null; o.preImpl = true; o.cadastro = iso(-3, 8, 30); o.acompIni = iso(-3); o.desdeEtapa = null;
+      o.hist.unshift({ dt: iso(-3, 8, 30), quem: 'Paula Mendes', txt: 'Cadastrado no levantamento inicial (entrada desconhecida)' }); });
+    OS[13].cor = '—'; // cadastro incompleto de propósito
+    // pendências: total (cliente) e parcial (peça que só impede a montagem)
+    V2.pend.push({ id: nid(), os: 1008, motivo: 'Aguardando peça', desc: 'Lanterna traseira esquerda (fornecedor)', total: false, afeta: ['montagem'], resp: 'Administrativo', depende: 'Auto Peças Exemplo', prev: iso(2), prox: 'Confirmar envio', prio: 2, aberta: iso(-4, 10), ult: iso(-1, 15), resolvida: null, hist: [{ dt: iso(-4, 10), quem: 'Paula Mendes', txt: 'Pendência aberta: Aguardando peça' }] });
+    V2.pend.push({ id: nid(), os: 1009, motivo: 'Aguardando cliente', desc: 'Cliente decide se troca ou repara o para-lama', total: true, afeta: [], resp: 'Paula Mendes', depende: 'Cliente', prev: iso(-1), prox: 'Ligar de novo pela manhã', prio: 1, aberta: iso(-2, 9), ult: iso(-2, 9), resolvida: null, hist: [{ dt: iso(-2, 9), quem: 'Paula Mendes', txt: 'Pendência aberta: Aguardando cliente' }] });
+    V2.pend.push({ id: nid(), os: 1012, motivo: 'Falta de material', desc: 'Verniz chegou', total: false, afeta: ['pintura'], resp: 'Administrativo', prio: 1, aberta: iso(-6, 9), ult: iso(-5, 11), resolvida: iso(-5, 11), hist: [{ dt: iso(-6, 9), quem: 'Paula Mendes', txt: 'Pendência aberta' }, { dt: iso(-5, 11), quem: 'Paula Mendes', txt: 'Resolvida' }] });
+    // seguradoras
+    OS.forEach(function (o, i) { if (o.origem === 'Particular' || i === 19) return; var ent = -V[i][6];
+      o.seg = { vistoria: iso(ent + 1), envio: iso(ent + 1), situAut: o.etapa === 0 ? 'pendente' : 'autorizado', autorizacao: o.etapa === 0 ? null : iso(ent + 3), compl: [] };
+      if (o.etapa === 10) { o.seg.faturamento = o.entregue; if (i === 17) o.seg.recebimento = iso(-10); } });
+    OS[6].seg.compl.push({ desc: 'Moldura da porta traseira', dt: iso(-2), situ: 'solicitado' });
+    OS[3].seg.compl.push({ desc: 'Suporte do para-choque', dt: iso(-5), situ: 'autorizado', resp: iso(-3) });
+    // peças: situação detalhada
+    OS.forEach(function (o, i) { o.pecas.forEach(function (pc) { if (pc.origem === 'Oficina' && pc.cod !== '—') return; pc.situ = pc.chegou ? 'recebida' : 'pedida'; pc.forn = pc.origem === 'Seguradora' ? 'Fornecedor da seguradora' : 'Auto Peças Exemplo'; pc.prev = pc.chegou ? null : iso(i === 4 ? -1 : 3); }); });
+    OS[3].pecas[0].situ = 'retirada'; OS[3].pecas[0].forn = 'Auto Peças Exemplo';
+    // cabine: pintura concluída (real x previsto), reservas nos próximos dias úteis e uma manutenção
+    V2.cabine.push({ id: nid(), tipo: 'pintura', os: 1012, ini: iso(-2, 8), fim: iso(-2, 11), realIni: iso(-2, 8, 10), realFim: iso(-2, 11, 40), situ: 'concluido', hist: [] });
+    V2.cabine.push({ id: nid(), tipo: 'pintura', os: 1011, ini: isoU(1, 8), fim: isoU(1, 11), situ: 'reservado', hist: [] });
+    V2.cabine.push({ id: nid(), tipo: 'cura', os: 1011, ini: isoU(1, 11), fim: isoU(1, 11, 30), situ: 'reservado', hist: [] });
+    V2.cabine.push({ id: nid(), tipo: 'pintura', os: 1010, ini: isoU(1, 13), fim: isoU(1, 16), situ: 'reservado', hist: [] });
+    V2.cabine.push({ id: nid(), tipo: 'manutencao', os: null, ini: isoU(4, 16), fim: isoU(4, 18), obs: 'Troca de filtros', situ: 'reservado', hist: [] });
+    // qualidade: conferências e retrabalhos (sem culpados)
+    V2.qual.push({ id: nid(), os: 1017, ativ: null, tipo: 'conferencia', dt: iso(-24, 16), quem: 'Paula Mendes', res: 'aprovado', itens: {}, obs: '' });
+    V2.qual.push({ id: nid(), os: 1018, ativ: null, tipo: 'pintura', dt: iso(-40, 15), quem: 'Paula Mendes', res: 'reprovado', itens: {}, obs: 'Tonalidade diferente no capô' });
+    V2.qual.push({ id: nid(), os: 1012, ativ: null, tipo: 'pintura', dt: iso(-2, 15), quem: 'Paula Mendes', res: 'aprovado', itens: {}, obs: '' });
+    V2.retrab.push({ id: nid(), os: 1018, servico: 'pintura', problema: 'Tonalidade diferente no capô', causa: 'Diferença de cor', detectado: 'Conferência interna', situ: 'concluido', horas: 3, dt: iso(-40, 15), fim: iso(-39, 12), quem: 'Paula Mendes', obs: '', hist: [] });
+    V2.retrab.push({ id: nid(), os: 1015, servico: 'pintura', problema: 'Pequeno escorrimento na porta', causa: '', detectado: 'Conferência interna', situ: 'aberto', horas: null, dt: iso(-1, 16), quem: 'Paula Mendes', obs: '', hist: [] });
+    // parceiro: polimento agendado no próximo dia útil
+    V2.agParc.push({ id: nid(), func: 11, data: ymd(util(1)), horas: 6, os: 1013, servico: 'Polimento geral', situ: 'confirmado', hist: [] });
+    var V2R = { retrab: {}, parc: {} }; V2R.retrab[V2.retrab[0].id] = { valor: 180, jaNaOS: false }; V2R.parc[V2.agParc[0].id] = { valor: 350 };
+
+    var op = { V2: V2, OS: OS, ESTOQUE: ESTOQUE.map(function (p) { var c = Object.assign({}, p); delete c.custo; return c; }), FUNC: FUNC.map(function (f) { var c = { id: f.id, nome: f.nome, cargo: f.cargo, situ: f.situ }; ['comps', 'principal', 'tipo', 'dispIni', 'dispFim', 'jornada', 'ausencias', 'usuario'].forEach(function (k) { if (f[k] != null) c[k] = f[k]; }); return c; }),
       MOVS: MOVS, CLIENTES: CLIENTES, AVAL: AVAL, AGENDA: AGENDA, EMPRESA: { nome: 'Impacto e Cia', cnpj: '', endereco: 'Endereço de demonstração', cidade: 'Governador Valadares - MG' } };
     var estC = {}; ESTOQUE.forEach(function (p) { estC[p.cod] = p.custo; });
-    var rest = { osFin: osFin, estoqueCusto: estC, FUNC: FUNC, FIN: FIN, CAIXA: CAIXA, SALDO_INI: 15000, RECIBOS: RECIBOS, OCORR: OCORR, DOCS: DOCS, ATIV: ATIV, finSeq: fin + 1, docSeq: 3, recSeq: 7 };
+    var rest = { V2R: V2R, osFin: osFin, estoqueCusto: estC, FUNC: FUNC, FIN: FIN, CAIXA: CAIXA, SALDO_INI: 15000, RECIBOS: RECIBOS, OCORR: OCORR, DOCS: DOCS, ATIV: ATIV, finSeq: fin + 1, docSeq: 3, recSeq: 7 };
     var aud = [];
     usuarios.forEach(function (u, i) { if (u.ultimo_acesso) aud.push({ id: i + 1, criado_em: u.ultimo_acesso, usuario: u.id, perfil: u.papel, acao: 'login', alvo: u.usuario }); });
     aud.push({ id: 50, criado_em: iso(-12, 10), usuario: ADM, perfil: 'admin', acao: 'usuario_criado', alvo: 'bruno.alves (patio)' });
