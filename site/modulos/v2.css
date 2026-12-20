@@ -44,6 +44,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:14px}table.mini td,tabl
 .b.sit-disponivel,.b.sit-concluido{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
 .b.sit-fila,.b.sit-anterior{background:var(--card2);color:var(--mut)}
 .b.sit-execucao,.b.pri{background:var(--pri2);color:var(--pri)}
+.b.sit-avaliacao{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .b.sit-resolucao{background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad)}
 .b.sit-espera,.b.sit-conferencia{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}
 
@@ -171,3 +172,7 @@ body.modo-tv #tv{display:grid;position:fixed;inset:0;z-index:500;background:#071
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:var(--sh)}
 .seg button:focus-visible{outline:2px solid var(--pri)}
 @media(max-width:600px){.kpis,.kpis.k4{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px}.kpi{padding:12px}.kpi .ks{font-size:11.5px}}
+
+/* pátio: tarefa aguardando resolução */
+.tcard.imp{opacity:.92;border-style:dashed}
+.tcard .imp-mot{margin:2px 0 0}

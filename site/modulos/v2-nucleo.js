@@ -10,23 +10,30 @@
 var TIPOS = [
   ['desmontagem', 'Desmontagem', 11], ['lanternagem', 'Lanternagem', 3], ['lixamento', 'Lixamento', 4],
   ['preparacao', 'Preparação', 4], ['pintura', 'Pintura', 5, 1], ['montagem', 'Montagem', 7], ['polimento', 'Polimento', 6],
-  ['eletrica', 'Elétrica', 7], ['higienizacao', 'Lavagem e higienização', 8], ['conferencia', 'Conferência', 12], ['outro', 'Outro serviço', null]
+  ['eletrica', 'Elétrica', 7], ['lavagem', 'Lavagem intermediária', 4], ['higienizacao', 'Lavagem final e higienização', 8], ['conferencia', 'Conferência', 12], ['outro', 'Outro serviço', null]
 ];
+// tipos de acabamento: só depois de TODO o serviço de produção da OS (inclusive tarefas do pátio sem atividade)
+var FINAIS = { polimento: 1, higienizacao: 1, conferencia: 1 };
 // dependências padrão dentro da mesma OS (o que precisa estar concluído antes)
-var DEPENDE = { lanternagem: ['desmontagem'], lixamento: ['lanternagem'], preparacao: ['lanternagem', 'lixamento'], pintura: ['preparacao'],
-  montagem: ['pintura'], polimento: ['pintura'], higienizacao: ['montagem', 'polimento'], conferencia: ['higienizacao', 'montagem', 'polimento'] };
+var DEPENDE = { lanternagem: ['desmontagem'], lixamento: ['lanternagem'], lavagem: ['lanternagem'], preparacao: ['lanternagem', 'lixamento', 'lavagem'], pintura: ['preparacao'],
+  montagem: ['pintura'], polimento: ['desmontagem', 'lanternagem', 'lixamento', 'preparacao', 'pintura'],
+  higienizacao: ['desmontagem', 'lanternagem', 'lixamento', 'lavagem', 'preparacao', 'pintura', 'montagem', 'polimento', 'eletrica', 'outro'],
+  conferencia: ['desmontagem', 'lanternagem', 'lixamento', 'lavagem', 'preparacao', 'pintura', 'montagem', 'polimento', 'eletrica', 'higienizacao', 'outro'] };
 var MOTIVOS = ['Aguardando peça', 'Aguardando seguradora', 'Autorização complementar', 'Aguardando cliente', 'Falta de material',
   'Aguardando outro setor', 'Equipamento indisponível', 'Aguardando serviço terceirizado', 'Pendência de documentação', 'Necessidade de retrabalho', 'Outros'];
 var SITU = { // situação operacional (calculada)
   disponivel: ['Disponível', 'ok', 'Pode começar agora'], fila: ['Na fila', 'mut', 'Liberado, aguarda profissional ou cabine'],
   execucao: ['Em execução', 'pri', 'Atividade sendo feita'], resolucao: ['Aguardando resolução', 'bad', 'Há uma pendência a resolver'],
   espera: ['Espera técnica', 'warn', 'Tempo do processo (secagem, cura)'], conferencia: ['Aguardando conferência', 'warn', 'Feito, falta conferir'],
-  anterior: ['Aguarda serviço anterior', 'mut', 'Depende de outra atividade'], concluido: ['Concluído', 'ok', 'Finalizado']
+  anterior: ['Aguarda serviço anterior', 'mut', 'Depende de outra atividade'], concluido: ['Concluído', 'ok', 'Finalizado'],
+  avaliacao: ['Aguardando avaliação', 'warn', 'Sem atividades cadastradas: avaliar o que falta fazer antes de planejar']
 };
 function tipoNome(k) { var t = TIPOS.find(function (x) { return x[0] === k; }); return t ? t[1] : k || '—'; }
 function tipoDe(texto) { // sugere o tipo pelo texto (ex.: "Pintura da porta")
   var s = String(texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  var m = [['desmont', 'desmontagem'], ['lantern', 'lanternagem'], ['funil', 'lanternagem'], ['martelinho', 'lanternagem'], ['lix', 'lixamento'],
+  // específicos primeiro: "lanterna"/"farol" são peças (troca = montagem), não lanternagem; lavagem final x intermediária
+  var m = [['lavagem interm', 'lavagem'], ['pre-lavagem', 'lavagem'], ['lavagem final', 'higienizacao'], ['desmont', 'desmontagem'], ['lanternag', 'lanternagem'],
+    ['lanterna', 'montagem'], ['farol', 'montagem'], ['retrovisor', 'montagem'], ['macaneta', 'montagem'], ['para-brisa', 'montagem'], ['parabrisa', 'montagem'], ['funil', 'lanternagem'], ['martelinho', 'lanternagem'], ['lix', 'lixamento'],
     ['prepar', 'preparacao'], ['pint', 'pintura'], ['verniz', 'pintura'], ['retoque', 'pintura'], ['mont', 'montagem'], ['polim', 'polimento'],
     ['vitrif', 'polimento'], ['eletr', 'eletrica'], ['lav', 'higienizacao'], ['higien', 'higienizacao'], ['confer', 'conferencia']];
   for (var i = 0; i < m.length; i++) if (s.indexOf(m[i][0]) >= 0) return m[i][1];
@@ -98,27 +105,59 @@ function situExec(a) {
   }
   return a.situ || 'pendente';
 }
+// atividade registrada pelo celular do pátio (tarefa aberta ligada): só o responsável inicia/conclui por lá
+function noPatio(a) {
+  if (!a.tarefa || a.virtual || typeof TAR === 'undefined' || !TAR.ok) return false;
+  var t = TAR.lista.find(function (x) { return x.id === a.tarefa; }); return !!t && t.situacao !== 'concluida';
+}
 function pendAbertas(osId) { return V2.pend.filter(function (p) { return !p.resolvida && (osId == null || p.os === +osId); }); }
-function pecasFaltando(o) { return (o.pecas || []).filter(function (p) { return p.origem !== 'Oficina' && p.chegou === false && p.situ !== 'cancelada' && p.situ !== 'devolvida'; }); }
+// peça aguardada = marcada como não chegou (qualquer origem: seguradora, cliente ou comprada pela oficina); peça de estoque não tem esse campo
+function pecasFaltando(o) { return (o.pecas || []).filter(function (p) { return p.chegou === false && p.situ !== 'cancelada' && p.situ !== 'devolvida'; }); }
 function autorizada(o) {
   if (recusada(o)) return false;
   if (o.seg && o.seg.situAut) return o.seg.situAut === 'autorizado' || o.seg.situAut === 'parcial';
   return et(o) !== 0;
 }
 // impedimentos de uma atividade: [{tipo:'pend'|'aut'|'peca'|'dep', txt, total}]
-function impedimentos(a, o) {
+// Exceção registrada pelo administrador (com justificativa) libera pendências, peças e dependências daquela atividade;
+// a autorização da seguradora/cliente não é dispensada por exceção (registre a autorização na OS).
+function impedimentos(a, o, ignorarExcecao) {
   o = o || getOS(a.os); var l = [];
   if (!o) return l;
-  if (!autorizada(o)) l.push({ k: 'aut', txt: o.origem === 'Particular' ? 'Aguardando autorização do cliente' : 'Aguardando autorização da seguradora', total: true });
-  pendAbertas(o.id).forEach(function (p) { if (p.total || (p.afeta || []).indexOf(a.tipo) >= 0) l.push({ k: 'pend', txt: p.motivo + (p.desc ? ': ' + p.desc : ''), total: !!p.total, id: p.id }); });
-  if (a.tipo === 'montagem' && pecasFaltando(o).length) l.push({ k: 'peca', txt: 'Peças a chegar (' + pecasFaltando(o).length + ')', total: false });
+  if (!autorizada(o)) l.push({ k: 'aut', txt: o.origem === 'Particular' ? 'Aguardando autorização do cliente' : 'Aguardando autorização da seguradora', total: true, motivo: 'Aguardando autorização' });
+  if (a.excecao && !ignorarExcecao) return l;
+  pendAbertas(o.id).forEach(function (p) {
+    if (p.total || (p.afeta || []).indexOf(a.tipo) >= 0 || (p.ativs || []).indexOf(a.id) >= 0) l.push({ k: 'pend', txt: p.motivo + (p.desc ? ': ' + p.desc : ''), total: !!p.total, id: p.id, motivo: p.motivo });
+  });
+  var falta = pecasFaltando(o), minhas = pecasDaAtividade(a, o);
+  if (minhas) minhas.forEach(function (n) { if (falta.some(function (p) { return p.nome === n; })) l.push({ k: 'peca', txt: 'Aguardando peça: ' + n, total: false, motivo: 'Aguardando peça' }); });
+  else if (a.tipo === 'montagem' && falta.length) l.push({ k: 'peca', txt: 'Peças a chegar (' + falta.length + ')', total: false, motivo: 'Aguardando peça' });
   return l;
 }
+// peças de que a atividade depende: as ligadas explicitamente (a.pecas) ou, na falta, as citadas na descrição do serviço
+function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function pecasDaAtividade(a, o) {
+  if (a.pecas) return a.pecas;
+  var d = norm(a.desc); if (!d) return null;
+  // palavra inteira: "lanterna" (peça) não casa com "lanternagem" (serviço)
+  var l = (o.pecas || []).filter(function (p) { var w = norm(p.nome).split(/[^a-z0-9-]+/).filter(function (x) { return x.length >= 4; })[0]; return w && new RegExp('(^|[^a-z0-9])' + w + 's?([^a-z0-9]|$)').test(d); }).map(function (p) { return p.nome; });
+  return l.length ? l : null;
+}
 function depsPendentes(a, lista) {
+  if (a.excecao) return [];
   lista = lista || atividadesDaOS(a.os);
-  var deps = a.deps && a.deps.length ? a.deps.map(function (d) { return lista.find(function (x) { return x.id === d; }); }).filter(Boolean)
-    : lista.filter(function (x) { return x !== a && (DEPENDE[a.tipo] || []).indexOf(x.tipo) >= 0 && !x.virtual && !a.virtual; });
-  return deps.filter(function (x) { return situExec(x) !== 'concluida'; });
+  // dependências explícitas + sequência padrão (tarefas do pátio sem atividade também contam: são serviço real em aberto)
+  var deps = (a.deps || []).map(function (d) { return lista.find(function (x) { return x.id === d; }); }).filter(Boolean)
+    .concat(a.virtual ? [] : lista.filter(function (x) { return x !== a && (DEPENDE[a.tipo] || []).indexOf(x.tipo) >= 0; }));
+  return deps.filter(function (x, i) { return deps.indexOf(x) === i && situExec(x) !== 'concluida'; });
+}
+// acabamento (polimento, lavagem final, conferência) sem nenhum serviço anterior registrado: decide pela etapa do veículo
+function aguardaEtapa(a, o, lista) {
+  if (!FINAIS[a.tipo] || a.excecao) return null;
+  lista = lista || atividadesDaOS(a.os);
+  if (lista.some(function (x) { return x !== a && !FINAIS[x.tipo]; })) return null;
+  var minimo = a.tipo === 'polimento' ? 7 : 8; // polimento: depois da pintura; lavagem final/conferência: na etapa de acabamento
+  return ORDEM.indexOf(et(o)) < ORDEM.indexOf(minimo) ? 'Serviço anterior não registrado (etapa atual: ' + nomeEtapa(o) + ')' : null;
 }
 // situação operacional de uma atividade
 function situAtividade(a, ctx) {
@@ -128,7 +167,7 @@ function situAtividade(a, ctx) {
   if (s === 'execucao') return 'execucao';
   if (s === 'espera' && (!a.esperaAte || new Date(a.esperaAte) > new Date())) return 'espera';
   if (impedimentos(a, o).length) return 'resolucao';
-  if (depsPendentes(a).length) return 'anterior';
+  if (depsPendentes(a).length || aguardaEtapa(a, o)) return 'anterior';
   // liberada: disponível se há quem faça agora (e cabine livre para pintura); senão, na fila
   ctx = ctx || contexto();
   if (a.tipo === 'pintura' && ctx.cabineOcupada) return 'fila';
@@ -156,11 +195,11 @@ function situOS(o, ctx) {
     if (et(o) === 1 || pecasFaltando(o).length && et(o) < 3) return { k: 'resolucao', txt: 'Aguardando peças', total: false };
     if (et(o) === 12) return { k: 'conferencia', txt: 'Conferência final' };
     var temTarefa = typeof TAR !== 'undefined' && TAR.ok && tarefasDaOS(o.id).some(function (t) { return t.situacao === 'em_andamento'; });
-    return temTarefa ? { k: 'execucao', txt: 'Em execução' } : { k: 'disponivel', txt: 'Sem atividades planejadas', semPlano: true };
+    return temTarefa ? { k: 'execucao', txt: 'Em execução' } : { k: 'avaliacao', txt: 'Aguardando avaliação operacional', semPlano: true };
   }
   ctx = ctx || contexto();
   var ss = as.map(function (a) { return situAtividade(a, ctx); });
-  var ordem = ['execucao', 'disponivel', 'fila', 'espera', 'conferencia', 'resolucao', 'anterior'];
+  var ordem = ['execucao', 'disponivel', 'fila', 'espera', 'conferencia', 'resolucao', 'anterior', 'avaliacao'];
   for (var i = 0; i < ordem.length; i++) if (ss.indexOf(ordem[i]) >= 0) {
     var k = ordem[i], parcial = ss.indexOf('resolucao') >= 0 && k !== 'resolucao';
     if (k === 'anterior') k = 'resolucao';
@@ -185,6 +224,27 @@ function respOS(o) {
   if (!n.length && typeof respAgora === 'function') { var r = respAgora(o.id); return r === '—' ? '' : r; }
   return n.join(', ');
 }
+
+/* ---------- impedimentos vistos pelo pátio ----------
+   Gravado em cada OS (o.bloq) antes de salvar. O banco copia para os_patio só o motivo genérico (lista fechada de
+   motivos, sem descrição livre) e recusa iniciar/concluir tarefa impedida. Exceções do administrador já vêm liberadas. */
+var MOTIVOS_PATIO = MOTIVOS.concat(['Aguardando autorização', 'Orçamento recusado']);
+function motivoPatio(m) { return MOTIVOS_PATIO.indexOf(m) >= 0 ? m : 'Outros'; }
+function bloqueioOS(o) {
+  if (recusada(o)) return { total: 'Orçamento recusado', tarefas: [] };
+  var tot = !autorizada(o) ? 'Aguardando autorização' : (pendAbertas(o.id).filter(function (p) { return p.total; })[0] || {}).motivo || null;
+  var r = { total: tot ? motivoPatio(tot) : null, tarefas: [] };
+  if (typeof TAR === 'undefined' || !TAR.ok) { r.tarefas = (o.bloq && o.bloq.tarefas) || []; return r; } // sem a lista de tarefas, mantém o último cálculo
+  atividadesDaOS(o.id).forEach(function (a) {
+    if (!a.tarefa) return;
+    var im = impedimentos(a, o);
+    if (tot && a.excecao && autorizada(o)) { r.tarefas.push({ id: a.tarefa, livre: true }); return; } // exceção registrada libera esta tarefa
+    if (!tot && im.length) r.tarefas.push({ id: a.tarefa, motivo: motivoPatio(im[0].motivo) });
+  });
+  return r;
+}
+window.calcularBloqueios = function () { OS.forEach(function (o) { o.bloq = emProducao(o) || recusada(o) ? bloqueioOS(o) : null; }); };
+if (typeof window.separar === 'function') { var separarOrig = window.separar; window.separar = function () { try { calcularBloqueios(); } catch (e) {} return separarOrig.apply(this, arguments); }; }
 
 /* ---------- calendário e capacidade ---------- */
 var DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
@@ -260,7 +320,7 @@ var ICONE_PATIO = { tarefas: 'tarefa', osp: 'carro', feito: 'relogio', senha: 'c
 var fechados = {}; try { fechados = JSON.parse(localStorage.getItem(LSP + 'menu-fechado') || '{}'); } catch (e) {}
 window.alternarGrupo = function (g) { fechados[g] = !fechados[g]; try { localStorage.setItem(LSP + 'menu-fechado', JSON.stringify(fechados)); } catch (e) {} render(); };
 window.navV2 = function () {
-  var l = menu().filter(function (m) { return !m[3] || isAdm(); });
+  var l = menu().filter(function (m) { return (!m[3] || isAdm()) && paginaAtiva(m[0]); });
   function item(m, ic) {
     return '<a class="' + (page === m[0] ? 'on' : '') + '" onclick="nav(\'' + m[0] + '\')" tabindex="0" role="button"><span class="i">' + icone(ic) + '</span><span class="t">' + esc(m[2]) + '</span>' +
       (m[0] === 'whatsapp' ? '<span class="pend" id="waPend"' + (waPend ? '' : ' hidden') + '>' + waPend + '</span>' : '') +
@@ -278,10 +338,27 @@ window.navV2 = function () {
   return h;
 };
 
+/* ---------- ativação gradual por módulo ----------
+   Sempre ligados (fase 1, sem mudança no banco): levantamento inicial, entrada desconhecida, Central de Produção,
+   Quadro, Aguardando resolução e indicadores básicos. Os demais são ligados em Configurações → Módulos.
+   Sem configuração gravada, só a fase 1 aparece (implantação gradual). */
+var MODULOS = [
+  ['planejamento', 'Planejamento do dia e terminal da oficina', ['plano', 'terminal']], ['cabine', 'Agenda da cabine de pintura', ['cabine']],
+  ['qualidade', 'Qualidade e retrabalho', ['qualidade']], ['pecas', 'Acompanhamento de peças', ['pecas']], ['seguradoras', 'Seguradoras e complementos', ['seguradoras']],
+  ['parceiros', 'Parceiros externos', ['parceiros']], ['indicadores', 'Indicadores completos (equipe, qualidade, cabine e financeiro)', []],
+  ['encerramento', 'Relatório de encerramento do dia', ['encerramento']], ['tv', 'Painel da oficina (TV)', ['tv']]
+];
+var PAG_MOD = {}; MODULOS.forEach(function (m) { m[2].forEach(function (pg) { PAG_MOD[pg] = m[0]; }); });
+function moduloAtivo(k) { var m = cfg().modulos; return !!(m && m[k]); }
+function paginaAtiva(pg) { return !PAG_MOD[pg] || moduloAtivo(PAG_MOD[pg]); }
+
 /* ---------- registro de páginas novas no menu ---------- */
 function registrarPagina(id, nome, soAdm, fn) {
   if (!MENU.some(function (m) { return m[0] === id; })) MENU.push([id, '', nome, soAdm ? 1 : 0]);
-  PG[id] = fn;
+  PG[id] = function () {
+    if (!paginaAtiva(id)) { var m = MODULOS.find(function (x) { return x[0] === PAG_MOD[id]; }); return head(nome, '') + vazio('Módulo “' + esc(m[1]) + '” desligado.', '<button class="btn p" onclick="nav(\'config\')">Ativar em Configurações</button>'); }
+    return fn.apply(this, arguments);
+  };
 }
 // funções que só o administrador pode chamar (a tela recusa; os dados também só são gravados pelo administrador)
 function soAdmin(nomes) {
@@ -304,6 +381,7 @@ window.V2N = {
   horasTeoricas: horasTeoricas, horasDisponiveis: horasDisponiveis, podeFazer: podeFazer, horasRegistradas: horasRegistradas, diasUteis: diasUteis,
   proximoDiaUtil: proximoDiaUtil, feriado: feriado, ausencia: ausencia, cabineAgora: cabineAgora, cabineProxima: cabineProxima, cabineLivreEm: cabineLivreEm,
   abrirPendencia: abrirPendencia, resolverPendencia: resolverPendencia, registrarPagina: registrarPagina, soAdmin: soAdmin, nota: nota, vazio: vazio,
-  rotuloOS: rotuloOS, LSP: LSP, funcDoUsuario: funcDoUsuario, minutos: minutos
+  rotuloOS: rotuloOS, LSP: LSP, funcDoUsuario: funcDoUsuario, minutos: minutos, FINAIS: FINAIS, aguardaEtapa: aguardaEtapa, pecasDaAtividade: pecasDaAtividade,
+  bloqueioOS: bloqueioOS, MOTIVOS_PATIO: MOTIVOS_PATIO, noPatio: noPatio, MODULOS: MODULOS, moduloAtivo: moduloAtivo, paginaAtiva: paginaAtiva
 };
 })();

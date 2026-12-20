@@ -36,7 +36,7 @@ var FILTROS = window.FILTROS = {
   pre: { nome: 'Entrada desconhecida (anteriores à implantação)', fn: function (o) { return !o.entrada; } },
   incompletos: { nome: 'Cadastro incompleto', fn: function (o) { return faltando(o).length > 0; } },
   recusados: { nome: 'Orçamento recusado', fn: recusada },
-  semplano: { nome: 'Sem atividades planejadas', fn: function (o) { return emProducao(o) && !N.atividadesDaOS(o.id).length; } }
+  semplano: { nome: 'Aguardando avaliação operacional (sem atividades cadastradas)', fn: function (o) { return emProducao(o) && !N.atividadesDaOS(o.id).length; } }
 };
 window.filtroCentral = function (k) { osF = 'f:' + k; nav('os'); };
 window.riscoAtraso = risco;
@@ -143,7 +143,10 @@ function secaoOperacional(o) {
   h += '<h3 class="mt">Atividades <span class="row" style="gap:6px;float:right"><button class="btn sm" onclick="gerarAtividades(' + o.id + ')">Gerar dos serviços pedidos</button><button class="btn sm p" onclick="dlgAtividade(' + o.id + ')">+ Atividade</button></span></h3>';
   h += as.length ? '<div class="tw sm"><table><thead><tr><th>Atividade</th><th>Responsável</th><th>Estimativa</th><th>Situação</th><th></th></tr></thead><tbody>' + as.map(function (a) {
     var s = N.situAtividade(a, ctx), im = N.impedimentos(a, o), dp = N.depsPendentes(a, as);
-    var det = im.length ? '<div class="sm" style="color:var(--bad)">' + im.map(function (x) { return esc(x.txt); }).join(' · ') + '</div>' : dp.length ? '<div class="sm mu">Depois de: ' + dp.map(function (x) { return esc(N.tipoNome(x.tipo)); }).join(', ') + '</div>' : '';
+    var ae = N.aguardaEtapa(a, o);
+    var det = im.length ? '<div class="sm" style="color:var(--bad)">' + im.map(function (x) { return esc(x.txt); }).join(' · ') + '</div>' : dp.length ? '<div class="sm mu">Depois de: ' + dp.map(function (x) { return esc(N.tipoNome(x.tipo)); }).join(', ') + '</div>' : ae ? '<div class="sm mu">' + esc(ae) + '</div>' : '';
+    if (a.excecao) det += '<div class="sm" style="color:var(--warn)">Exceção: ' + esc(a.excecao.motivo) + ' (' + esc(a.excecao.quem) + ')</div>';
+    if (a.pecas && a.pecas.length) det += '<div class="sm mu">Peça: ' + esc(a.pecas.join(', ')) + '</div>';
     return '<tr><td><b>' + esc(N.tipoNome(a.tipo)) + '</b>' + (a.desc && a.desc !== N.tipoNome(a.tipo) ? ' — ' + esc(a.desc) : '') + (a.virtual ? ' <span class="b mut" title="Tarefa do pátio sem atividade planejada">pátio</span>' : a.tarefa ? ' <span class="b mut">no pátio</span>' : '') + det + '</td>' +
       '<td class="nw">' + (a.resp ? esc(N.nomeFunc(a.resp)) : '<span class="mu">—</span>') + '</td><td class="nw">' + (a.estH ? N.h1(a.estH) : '<span class="mu">sem estimativa</span>') + '</td><td>' + chip(s) + '</td>' +
       '<td class="nw">' + (a.virtual ? '' : acoesAtividade(a, s)) + '</td></tr>';
@@ -155,19 +158,31 @@ function secaoOperacional(o) {
 }
 function acoesAtividade(a, s) {
   var b = [];
+  if (N.noPatio(a) && s !== 'conferencia') return '<div class="row" style="gap:4px;flex-wrap:nowrap"><span class="b mut" title="O responsável registra no celular">registro pelo pátio</span>' +
+    (s === 'resolucao' || s === 'anterior' || a.excecao ? '<button class="btn sm" onclick="dlgExcecao(' + a.id + ')">' + (a.excecao ? 'Exceção' : 'Liberar por exceção') + '</button>' : '') +
+    '<button class="btn sm" onclick="dlgAtividade(' + a.os + ',' + a.id + ')" aria-label="Editar atividade">Editar</button></div>';
   if (s === 'execucao') b.push('<button class="btn sm ok" onclick="atividadeAcao(' + a.id + ',\'concluir\')">Concluir</button>', '<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'espera\')">Espera técnica</button>');
   else if (s === 'espera') b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'retomar\')">Retomar</button>', '<button class="btn sm ok" onclick="atividadeAcao(' + a.id + ',\'concluir\')">Concluir</button>');
   else if (s === 'conferencia') b.push('<button class="btn sm ok" onclick="dlgConferir(' + a.os + ',' + a.id + ')">Conferir</button>');
   else if (s === 'concluido') b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'reabrir\')">Reabrir</button>');
-  else b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'iniciar\')"' + (s === 'resolucao' || s === 'anterior' ? ' title="Há impedimento ou serviço anterior: confirme antes de iniciar"' : '') + '>Iniciar</button>');
+  else if (s === 'resolucao') b.push('<button class="btn sm" disabled title="Aguardando resolução: resolva a pendência ou registre uma exceção">Iniciar</button>');
+  else b.push('<button class="btn sm" onclick="atividadeAcao(' + a.id + ',\'iniciar\')"' + (s === 'anterior' ? ' title="Há serviço anterior em aberto: confirme antes de iniciar"' : '') + '>Iniciar</button>');
+  if (s === 'resolucao' || s === 'anterior' || a.excecao) b.push('<button class="btn sm" onclick="dlgExcecao(' + a.id + ')">' + (a.excecao ? 'Exceção' : 'Liberar por exceção') + '</button>');
   b.push('<button class="btn sm" onclick="dlgAtividade(' + a.os + ',' + a.id + ')" aria-label="Editar atividade">Editar</button>');
   return '<div class="row" style="gap:4px;flex-wrap:nowrap">' + b.join('') + '</div>';
 }
 window.atividadeAcao = function (id, acao, semPerguntar) {
   var a = N.getA(id); if (!a) return; var o = getOS(a.os), s = N.situAtividade(a), agora = new Date();
+  var im = N.impedimentos(a, o);
+  if ((acao === 'iniciar' || acao === 'concluir' || acao === 'retomar') && N.noPatio(a)) {
+    toast('Esta atividade é registrada pelo pátio: o responsável inicia e conclui no celular. Para mudar, troque o responsável na tarefa.', 1); return false;
+  }
+  if ((acao === 'iniciar' || acao === 'concluir' || acao === 'retomar') && im.length) {
+    toast('Aguardando resolução: ' + im[0].txt + '. Resolva a pendência ou registre uma exceção na ficha da OS.', 1); return false;
+  }
   if (acao === 'iniciar') {
-    var im = N.impedimentos(a, o), dp = N.depsPendentes(a);
-    if ((im.length || dp.length) && !semPerguntar && !confirm('Esta atividade ' + (im.length ? 'está aguardando resolução (' + im[0].txt + ')' : 'depende de: ' + dp.map(function (x) { return N.tipoNome(x.tipo); }).join(', ')) + '. Iniciar mesmo assim?')) return;
+    var dp = N.depsPendentes(a), ae = N.aguardaEtapa(a, o);
+    if ((dp.length || ae) && !confirm('Esta atividade ' + (dp.length ? 'depende de: ' + dp.map(function (x) { return N.tipoNome(x.tipo); }).join(', ') : ae) + '. Iniciar mesmo assim?')) return;
     var ocupado = a.resp && V2.ativ.find(function (x) { return x !== a && x.resp === a.resp && N.situExec(x) === 'execucao'; });
     if (ocupado && !semPerguntar && !confirm(N.nomeFunc(a.resp) + ' já está em outra atividade em execução (OS ' + ocupado.os + '). Iniciar também esta?')) return;
     a.situ = 'execucao'; a.ini = a.ini || agora; N.hist(a, 'Iniciada');
@@ -181,25 +196,47 @@ window.atividadeAcao = function (id, acao, semPerguntar) {
   } else if (acao === 'retomar') { a.situ = 'execucao'; a.esperaAte = null; N.hist(a, 'Retomada após espera técnica');
   } else if (acao === 'reabrir') { a.situ = 'pendente'; a.fim = null; N.hist(a, 'Reaberta'); }
   o.hist.push({ dt: agora, quem: quem(), txt: N.tipoNome(a.tipo) + ': ' + { iniciar: 'iniciada', concluir: 'concluída', espera: 'em espera técnica', retomar: 'retomada', reabrir: 'reaberta' }[acao] });
-  refresh(); toast('Atividade atualizada');
+  refresh(); toast('Atividade atualizada'); return true;
+};
+window.dlgExcecao = function (id) {
+  var a = N.getA(id), o = getOS(a.os), im = N.impedimentos(a, o, true), dp = N.depsPendentes(Object.assign({}, a, { excecao: null })), ae = N.aguardaEtapa(Object.assign({}, a, { excecao: null }), o);
+  var oq = im.map(function (x) { return x.txt; }).concat(dp.map(function (x) { return 'depois de ' + N.tipoNome(x.tipo); })).concat(ae ? [ae] : []);
+  showDlg('Exceção operacional · ' + esc(N.tipoNome(a.tipo)), (a.excecao ? '<div class="al warn">Exceção registrada por ' + esc(a.excecao.quem) + ' em ' + fdhc(new Date(a.excecao.dt)) + ': “' + esc(a.excecao.motivo) + '”</div>' : '') +
+    '<p class="sm">Libera esta atividade mesmo com: <b>' + esc(oq.join('; ') || '—') + '</b>. Fica registrado no histórico da OS. A autorização da seguradora ou do cliente não é dispensada por exceção.</p>' +
+    fld('Justificativa *', '<input id="ex_mot" maxlength="200" placeholder="Ex.: lanternagem da caçamba não depende da lanterna">', 1),
+    (a.excecao ? '<button class="btn" onclick="removerExcecao(' + id + ')">Remover exceção</button>' : '') + '<button class="btn p" onclick="salvarExcecao(' + id + ')">Registrar exceção</button>');
+};
+window.salvarExcecao = function (id) {
+  if (!need(['ex_mot'])) return; var a = N.getA(id), o = getOS(a.os);
+  a.excecao = { motivo: val('ex_mot'), quem: quem(), dt: new Date() }; N.hist(a, 'Exceção operacional: ' + a.excecao.motivo);
+  o.hist.push({ dt: new Date(), quem: quem(), txt: 'Exceção operacional em ' + N.tipoNome(a.tipo) + ': ' + a.excecao.motivo }); logA('⚠️', 'Exceção operacional na OS ' + o.id + ' (' + N.tipoNome(a.tipo) + ')');
+  closeDlg(); refresh(); toast('Exceção registrada');
+};
+window.removerExcecao = function (id) {
+  var a = N.getA(id), o = getOS(a.os); a.excecao = null; N.hist(a, 'Exceção removida'); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Exceção removida: ' + N.tipoNome(a.tipo) });
+  closeDlg(); refresh(); toast('Exceção removida');
 };
 function TIPO_ETAPA(tipo) { var t = N.TIPOS.find(function (x) { return x[0] === tipo; }); return t ? t[2] : null; }
 function moverEtapaSilencioso(o, to) { var tt = toast; window.toast = function () {}; try { moverEtapa(o.id, to, 'atividade iniciada'); } finally { window.toast = tt; } }
 window.definirPrioridade = function (id, p) { var o = getOS(id); o.prioridade = p; o.hist.push({ dt: new Date(), quem: quem(), txt: 'Prioridade: ' + ['normal', 'alta', 'urgente'][p] }); refresh(); toast('Prioridade atualizada'); };
 window.gerarAtividades = function (id) {
-  var o = getOS(id), ja = V2.ativ.filter(function (a) { return a.os === id; }).map(function (a) { return a.tipo; }), n = 0;
-  var tipos = o.sol.map(N.tipoDe); if (!tipos.length) return toast('A OS não tem serviços pedidos. Use “+ Atividade”.', 1);
-  // sequência padrão: o que o serviço exige (pintura pede preparação; lanternagem/pintura pedem montagem e lavagem)
-  var precisa = {}; tipos.forEach(function (t) { precisa[t] = 1; });
-  if (precisa.pintura) { precisa.preparacao = 1; precisa.higienizacao = 1; }
-  if (precisa.lanternagem) { precisa.higienizacao = 1; }
-  if ((o.pecas || []).length) { precisa.desmontagem = 1; precisa.montagem = 1; }
-  N.TIPOS.forEach(function (t) {
-    if (!precisa[t[0]] || ja.indexOf(t[0]) >= 0) return;
-    var desc = o.sol.filter(function (s) { return N.tipoDe(s) === t[0]; }).join('; ');
-    var a = criarAtividade(o, { tipo: t[0], desc: desc || t[1] }); n++;
+  var o = getOS(id), ja = V2.ativ.filter(function (a) { return a.os === id; }), n = 0;
+  if (!(o.sol || []).length) return toast('A OS não tem serviços pedidos. Use “+ Atividade”.', 1);
+  // uma atividade por serviço pedido: serviços independentes não são agrupados (cada um pode ter um impedimento diferente)
+  var novos = o.sol.filter(function (s) { return !ja.some(function (a) { return a.desc === s; }); }).map(function (s) { return { tipo: N.tipoDe(s), desc: s }; });
+  // etapas que o serviço exige, uma vez por OS, só se nenhum serviço pedido já for desse tipo
+  var tem = {}; ja.concat(novos).forEach(function (a) { tem[a.tipo] = 1; });
+  var precisa = [];
+  if (tem.pintura) precisa.push('preparacao', 'higienizacao');
+  if (tem.lanternagem) precisa.push('higienizacao');
+  if ((o.pecas || []).some(function (p) { return p.origem !== 'Oficina' || p.cod === '—'; })) precisa.push('desmontagem', 'montagem');
+  precisa.forEach(function (tp) { if (!tem[tp]) { tem[tp] = 1; novos.push({ tipo: tp, desc: N.tipoNome(tp) }); } });
+  novos.sort(function (x, y) { return ORDEM.indexOf(TIPO_ETAPA(x.tipo) == null ? 99 : TIPO_ETAPA(x.tipo)) - ORDEM.indexOf(TIPO_ETAPA(y.tipo) == null ? 99 : TIPO_ETAPA(y.tipo)); });
+  novos.forEach(function (x) {
+    var a = criarAtividade(o, x), st = TIPO_ETAPA(x.tipo); n++;
+    var pc = N.pecasDaAtividade(a, o); if (pc) a.pecas = pc; // peça citada no serviço (ex.: "Troca de lanterna" → lanterna traseira)
     // etapa já passada: a atividade é registrada como feita antes (não volta para a fila)
-    if (t[2] != null && ORDEM.indexOf(t[2]) < ORDEM.indexOf(et(o))) { a.situ = 'concluida'; a.anterior = true; N.hist(a, 'Já feita antes do planejamento (etapa atual posterior)'); }
+    if (st != null && ORDEM.indexOf(st) < ORDEM.indexOf(et(o))) { a.situ = 'concluida'; a.anterior = true; N.hist(a, 'Já feita antes do planejamento (etapa atual posterior)'); }
   });
   o.hist.push({ dt: new Date(), quem: quem(), txt: plural(n, 'atividade gerada', 'atividades geradas') + ' dos serviços pedidos' });
   refresh(); toast(n ? plural(n, 'atividade criada', 'atividades criadas') : 'As atividades já existiam');
@@ -265,7 +302,7 @@ window.desfazerRecusa = function (id) { var o = getOS(id); o.comercial = null; o
 function linhaPend(p, naFicha) {
   var o = getOS(p.os), dias = diff(HOJE, new Date(p.aberta)), venc = p.prev && new Date(p.prev) < HOJE;
   return '<div class="pend-it' + (p.total ? ' total' : '') + '"><div class="row" style="justify-content:space-between;gap:8px"><div>' +
-    (naFicha ? '' : '<b>' + N.rotuloOS(o) + '</b> · ') + '<b>' + esc(p.motivo) + '</b> ' + (p.total ? '<span class="b bad">impede tudo</span>' : '<span class="b warn">parcial: ' + esc((p.afeta || []).map(N.tipoNome).join(', ') || '—') + '</span>') +
+    (naFicha ? '' : '<b>' + N.rotuloOS(o) + '</b> · ') + '<b>' + esc(p.motivo) + '</b> ' + (p.total ? '<span class="b bad">impede tudo</span>' : '<span class="b warn">parcial: ' + esc((p.afeta || []).map(N.tipoNome).concat((p.ativs || []).map(function (x) { var a = N.getA(x); return a ? (a.desc || N.tipoNome(a.tipo)) : null; }).filter(Boolean)).join(', ') || '—') + '</span>') +
     (p.prio >= 2 ? ' <span class="b bad">urgente</span>' : '') + (p.desc ? '<div class="sm">' + esc(p.desc) + '</div>' : '') +
     '<div class="sm mu">Aberta há ' + diasTxt(dias) + (p.resp ? ' · acompanha: ' + esc(p.resp) : '') + (p.depende ? ' · depende de: ' + esc(p.depende) : '') +
     (p.prev ? ' · <span' + (venc ? ' style="color:var(--bad);font-weight:700"' : '') + '>previsão ' + fd(new Date(p.prev)) + '</span>' : '') + (p.prox ? ' · próxima ação: ' + esc(p.prox) : '') + '</div></div>' +
@@ -279,6 +316,8 @@ window.dlgPendencia = function (osId, id) {
     fld('Descrição', '<input id="pd_desc" maxlength="200" value="' + esc(p ? p.desc : '') + '" placeholder="Ex.: farol direito">', 1) +
     '<div class="f full"><span>O que fica impedido</span><label class="chk"><input type="radio" name="pd_alc" value="t" ' + (p && p.total ? 'checked' : '') + '> Tudo (impedimento total)</label>' +
     '<label class="chk"><input type="radio" name="pd_alc" value="p" ' + (!p || !p.total ? 'checked' : '') + '> Só estas atividades:</label><div class="chks">' +
+    (function () { var as = V2.ativ.filter(function (a) { return a.os === osId && N.situExec(a) !== 'concluida'; });
+      return as.length ? '<div class="sm mu" style="margin:6px 0 2px">Atividades desta OS:</div>' + as.map(function (a) { return '<label class="chk"><input type="checkbox" class="pd_aa" value="' + a.id + '"' + (p && (p.ativs || []).indexOf(a.id) >= 0 ? ' checked' : '') + '> ' + esc(N.tipoNome(a.tipo) + (a.desc && a.desc !== N.tipoNome(a.tipo) ? ' — ' + a.desc : '')) + '</label>'; }).join('') + '<div class="sm mu" style="margin:6px 0 2px">Ou por tipo de serviço:</div>' : ''; })() +
     N.TIPOS.map(function (t) { return '<label class="chk"><input type="checkbox" class="pd_af" value="' + t[0] + '"' + (p && (p.afeta || []).indexOf(t[0]) >= 0 ? ' checked' : '') + '> ' + t[1] + '</label>'; }).join('') + '</div></div>' +
     fld('Responsável pelo acompanhamento', '<input id="pd_resp" list="pd_rl" value="' + esc(p ? p.resp || '' : '') + '"><datalist id="pd_rl"><option value="Administrativo"><option value="Proprietário">' + FUNC.map(function (f) { return '<option value="' + esc(f.nome) + '">'; }).join('') + '</datalist>') +
     fld('Depende de (pessoa ou empresa)', '<input id="pd_dep" value="' + esc(p ? p.depende || '' : '') + '" placeholder="Ex.: seguradora, fornecedor">') +
@@ -287,8 +326,9 @@ window.dlgPendencia = function (osId, id) {
 };
 window.salvarPendencia = function (osId, id) {
   var total = document.querySelector('input[name=pd_alc]:checked').value === 't', afeta = Array.prototype.map.call(document.querySelectorAll('.pd_af:checked'), function (x) { return x.value; });
-  if (!total && !afeta.length) return toast('Marque as atividades afetadas ou “Tudo”', 1);
-  var dados = { motivo: val('pd_mot'), desc: val('pd_desc'), total: total, afeta: total ? [] : afeta, resp: val('pd_resp'), depende: val('pd_dep'), prev: parseD(val('pd_prev')), prox: val('pd_prox'), prio: +val('pd_pri') };
+  var ativs = Array.prototype.map.call(document.querySelectorAll('.pd_aa:checked'), function (x) { return +x.value; });
+  if (!total && !afeta.length && !ativs.length) return toast('Marque as atividades afetadas ou “Tudo”', 1);
+  var dados = { motivo: val('pd_mot'), desc: val('pd_desc'), total: total, afeta: total ? [] : afeta, ativs: total ? [] : ativs, resp: val('pd_resp'), depende: val('pd_dep'), prev: parseD(val('pd_prev')), prox: val('pd_prox'), prio: +val('pd_pri') };
   if (id) { var p = N.getP(id); var antes = JSON.stringify([p.motivo, p.total, p.afeta, p.prev && isoD(new Date(p.prev))]); Object.assign(p, dados); p.ult = new Date();
     N.hist(p, 'Atualizada' + (antes !== JSON.stringify([p.motivo, p.total, p.afeta, p.prev && isoD(new Date(p.prev))]) ? ' (motivo, alcance ou previsão)' : '')); }
   else N.abrirPendencia(Object.assign({ os: osId }, dados));
@@ -308,7 +348,7 @@ window.salvarContato = function (id) {
   if (val('ct_prev')) { p.prev = parseD(val('ct_prev')); N.hist(p, 'Previsão alterada para ' + fd(p.prev)); }
   closeDlg(); refresh(); toast('Registrado');
 };
-N.soAdmin(['atividadeAcao', 'definirPrioridade', 'gerarAtividades', 'dlgAtividade', 'salvarAtividade', 'excluirAtividade', 'dlgEditarOS', 'salvarEditarOS', 'dlgRecusa', 'salvarRecusa', 'desfazerRecusa',
+N.soAdmin(['atividadeAcao', 'dlgExcecao', 'salvarExcecao', 'removerExcecao', 'definirPrioridade', 'gerarAtividades', 'dlgAtividade', 'salvarAtividade', 'excluirAtividade', 'dlgEditarOS', 'salvarEditarOS', 'dlgRecusa', 'salvarRecusa', 'desfazerRecusa',
   'dlgPendencia', 'salvarPendencia', 'dlgResolver', 'dlgContato', 'salvarContato']);
 
 // a ficha da OS ganha a seção operacional logo depois dos dados do veículo
@@ -362,7 +402,7 @@ N.registrarPagina('producao', 'Central de Produção', 1, function () {
   h += '<h2 class="sec">Produção</h2><div class="kpis">' + cartao('oficina', 'Na oficina', conta('oficina'), '', 'presentes fisicamente') + cartao('disponiveis', 'Podem receber serviço', conta('disponiveis'), 'ok', 'disponíveis ou na fila') +
     cartao('execucao', 'Em execução', conta('execucao'), 'pri') + cartao('espera', 'Espera técnica', conta('espera'), 'mut') + cartao('autorizacao', 'Aguardando autorização', conta('autorizacao'), 'warn') +
     cartao('pecas', 'Aguardando peças', conta('pecas'), 'warn') + cartao('prontos', 'Prontos para entrega', conta('prontos'), 'ok') + cartao('amanha', 'Entregas amanhã', conta('amanha'), '') +
-    cartao('retrabalho', 'Retrabalhos pendentes', conta('retrabalho'), conta('retrabalho') ? 'bad' : 'ok') + cartao('semplano', 'Sem atividades planejadas', conta('semplano'), 'mut') + '</div>';
+    cartao('retrabalho', 'Retrabalhos pendentes', conta('retrabalho'), conta('retrabalho') ? 'bad' : 'ok') + cartao('semplano', 'Aguardando avaliação', conta('semplano'), conta('semplano') ? 'warn' : 'mut', 'sem atividades: avaliar antes de planejar') + '</div>';
   h += N.nota('Os cartões se sobrepõem (um carro pode estar atrasado e aguardando resolução ao mesmo tempo): <b>não some os números</b>. “Na oficina” é o total de carros presentes.');
   var p = [['Hoje', periodo(HOJE)], ['Semana', periodo(semana)], ['Mês', periodo(mes)]];
   h += '<div class="grid g3 mt"><div class="card"><h2>Entradas e saídas</h2><table class="mini"><thead><tr><th></th><th class="n">Entradas</th><th class="n">Saídas</th></tr></thead><tbody>' +

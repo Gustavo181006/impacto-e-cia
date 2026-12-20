@@ -81,8 +81,8 @@ Outros achados:
    `publicar_painel`, `ler_painel`) e publicar a função `admin` (agora aceita o papel `painel`). Sem isso, tudo funciona,
    exceto o login próprio da TV (a pré-visualização no escritório funciona).
 3. Cadastrar a equipe real (competências, jornada, ausências) pela tela Equipe — nada disso está no código.
-4. Não implementado no banco (fica para depois, se quiser): o pátio informar problema pelo próprio login e o banco
-   impedir o início de uma tarefa com pendência. Hoje isso é feito pela administração (terminal/planejamento).
+4. Aplicar (depois da homologação) `supabase/pendentes/20261222090000_impedimentos_patio.sql`: o banco passa a recusar
+   iniciar/concluir tarefa impedida. Ainda não implementado: o pátio informar problema pelo próprio login.
 
 ## Problemas encontrados e corrigidos
 - Valores longos cortados nos cartões (ex.: "-R$ 24.000,00" no Financeiro) → fonte proporcional ao cartão.
@@ -107,15 +107,69 @@ cd impacto-e-cia-online && python3 demo/gerar_demo.py && python3 -m http.server 
 ```
 Abrir http://localhost:8080/demo/ — logins `demo.admin`, `demo.patio`, `demo.painel` (qualquer senha). "Restaurar dados" volta ao início.
 
-## Implantação (quando autorizada)
-1. Revisar o diff da branch; `git merge dev/impacto-2.0` em `main`; push (o GitHub Actions publica `site/`).
-2. Na primeira abertura, o escritório já vê os módulos; a data de implantação (Configurações) começa em 21/12/2026.
-3. Fazer o levantamento inicial (menu Sistema → Levantamento inicial) dos carros que já estão na oficina.
-4. Opcional (TV): aplicar a migração do painel, publicar a função `admin`, criar o login com papel Painel.
+## Implantação gradual (quando autorizada)
+O que precisa de banco e o que não precisa:
+
+| Recurso | Banco | Observação |
+|---|---|---|
+| Levantamento inicial, entrada desconhecida, Central de Produção, Quadro, Aguardando resolução, indicadores básicos | **nenhuma mudança** | fase 1, sempre ligados |
+| Planejamento do dia, terminal, cabine, qualidade, peças, seguradoras, parceiros, encerramento, indicadores completos | nenhuma mudança | ligar em Configurações → Módulos (padrão: desligados) |
+| Pátio ver "Aguardando resolução" e o banco recusar iniciar/concluir tarefa impedida | `supabase/pendentes/20261222090000_impedimentos_patio.sql` | sem ela o pátio funciona como hoje (sem bloqueio) |
+| Login próprio da TV | `supabase/pendentes/20261221090000_painel_oficina.sql` + publicar a função `admin` | sem ela, só a pré-visualização no escritório |
+
+Passos:
+1. **Backup** (antes de tudo): no SQL Editor do Supabase, `select chave, versao, valor from public.sistema_doc;` e
+   `select * from public.os_tarefas;` `select * from public.os_tarefa_eventos;` → exportar em CSV/JSON e guardar fora do Supabase.
+2. **Homologação**: criar um projeto Supabase de teste (gratuito), aplicar `supabase/migrations/` + `supabase/pendentes/`, apontar
+   uma cópia local do site para ele e repetir os testes da seção "O que depende de banco de homologação".
+3. **Fase 1**: merge em `main` (publica o site). Os módulos da fase 2 ficam desligados. Fazer o levantamento dos carros.
+4. **Fase 1b** (recomendado logo depois): aplicar a migração de impedimentos do pátio, já validada na homologação.
+5. **Fase 2**: ligar os módulos aos poucos em Configurações → Módulos (primeiro Planejamento, depois Cabine/Peças, etc.).
+6. **TV** quando quiser: migração do painel, função `admin`, login com papel Painel.
+
+Validação depois de cada passo: abrir com o administrador e com um login do pátio; conferir uma OS com pendência total
+(pátio não consegue iniciar), uma com pendência parcial (só a atividade ligada fica parada) e os números da Central.
+
 ## Reversão
-- Código: `git revert` do merge (ou voltar `main` ao commit anterior) — os dados antigos continuam válidos, porque
-  `V2`/`V2R` e os campos novos são ignorados pela versão anterior e `o.etapa` nunca sai de 0–10.
-- Banco: `supabase/pendentes/20261221090000_painel_oficina_reverter.sql` (exige remover antes os logins de painel).
+- **Atenção:** a versão atual (antiga), ao gravar, **descarta** `V2` (atividades, pendências, planos, cabine…) e `V2R`, porque
+  ela só grava as chaves que conhece. Por isso o backup do passo 1 é obrigatório. Os campos novos dentro de cada OS
+  (`etapaX`, `preImpl`, `bloq`…) são mantidos e ignorados; `o.etapa` continua 0–10, então a versão antiga abre tudo.
+- Código: `git revert` do merge em `main` (o GitHub Actions publica a versão anterior).
+- Banco, na ordem inversa: `20261222090000_impedimentos_patio_reverter.sql`, depois `20261221090000_painel_oficina_reverter.sql`.
+- Para voltar à 2.0 depois de uma reversão: restaurar `V2`/`V2R` do backup com `jsonb_set` no `valor` de `sistema_doc`
+  (fazer na homologação primeiro).
+
+## Estabilização após a avaliação externa (20/12/2026)
+| # | Problema | Causa | Correção |
+|---|---|---|---|
+| 1 | OS 1009 (impedimento total) com Iniciar/Concluir no pátio, e as ações funcionavam | o pátio não recebia nenhuma informação de pendência; `iniciar_tarefa`/`concluir_tarefa` não consultavam impedimentos; no escritório só havia um "confirme" | o escritório grava em cada OS o que está impedido (`o.bloq`, só motivo da lista fechada); `os_patio` ganha `impedimento`/`tarefas_impedidas`; o banco recusa iniciar/concluir (erro P0423); pátio mostra "Aguardando resolução", sem botões, impedidas por último; escritório, terminal e planejamento usam a mesma regra; exceção justificada do administrador libera a tarefa |
+| 2 | Hilux: "Lanternagem — Lanternagem caçamba; Troca de lanterna" | três causas: (a) "lanterna" (peça) classificada como lanternagem (palavra-chave "lantern"); (b) serviços do mesmo tipo agrupados numa atividade; (c) a pendência da peça só afetava o "tipo" montagem. Na semente, além disso, a lanterna estava marcada como já chegada | "lanterna/farol/retrovisor/para-brisa" = montagem; uma atividade por serviço; pendência pode apontar atividades específicas; peça citada no serviço liga a atividade à peça (palavra inteira); peça comprada pela oficina e não chegada conta como faltando |
+| 2b | Polimento/lavagem final sugeridos cedo | dependências só valiam se a atividade anterior existisse e não contavam tarefas do pátio | polimento e lavagem final dependem de todo o serviço de produção (inclusive tarefas do pátio); sem serviço anterior registrado, decide pela etapa; "Lavagem intermediária" separada de "Lavagem final e higienização" |
+| 3 | "3,5 h restantes" com uma atividade sem estimativa | atividade sem duração somava zero | painel separa teórica, disponível antes, planejado com estimativa, sem estimativa, saldo provisório (incerto) e disponibilidade confirmada (só aprovado e sem incerteza); depois de uma atividade sem estimativa a pessoa só recebe alternativas; horas do dia nunca passam do saldo (o resto vai para o próximo dia) |
+| 4 | TV: "Aguardando a primeira publicação…" | o login do painel lê o que o escritório publica; na demonstração ninguém tinha publicado | demonstração: publicação ligada e, se o painel for aberto primeiro, publicação simulada (avisada no rodapé); queda de conexão avisada e recuperada sozinha; Sair limpa a tela |
+| 5 | Carro sem atividades aparecia como "disponível" | situação padrão era "disponível" | nova situação "Aguardando avaliação" (fora de "Podem receber serviço") |
+| 6 | Escritório "concluía" atividade registrada pelo celular do pátio sem efeito | a situação segue a tarefa do pátio | o escritório/terminal mostram "registro pelo pátio" e não fingem concluir |
+| 7 | Implantação de uma vez | — | módulos ativáveis; sem configuração só a fase 1 aparece |
+
+Data de implantação: padrão 21/12/2026 (Configurações). Carros do levantamento não contam como entrada.
+
+Cenário de equipe reduzida (no teste, nomes fictícios): lanterneiro que prepara e pinta, pintor que prepara, montador/
+desmontador, ajudante (lavagem e lixamento), polidor externo sob demanda, dois administrativos, sem segundo pintor, 8h30/dia.
+Resultado: sem dupla alocação; o lanterneiro fica na lanternagem; aviso "Sobrecarga por setor: Pintura 20 h para 8,5 h";
+administrativos fora do planejamento.
+
+### Testes (20/12/2026)
+- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` (novo) 60/0.
+- Em `teste_v2.py`, a conferência de impedimento parcial passou a considerar também pendência ligada a uma atividade
+  (o modelo novo) e foi corrigida (comparava um campo inexistente, então um dos lados sempre passava).
+- SQL novo validado com o analisador do PostgreSQL (pglast). **Não executado em banco.**
+
+### O que depende de banco de homologação (não testado de verdade)
+- A migração `20261222090000_impedimentos_patio.sql` rodando num PostgreSQL/Supabase real (sintaxe validada, execução não).
+- `iniciar_tarefa`/`concluir_tarefa` recusando com P0423 via API real e o texto chegando ao celular.
+- Regras de acesso (RLS) de `os_patio` com as colunas novas para os papéis `patio`, `painel` e anônimo.
+- A fila offline do pátio recebendo P0423 (o registro guardado é descartado com aviso, como já acontece com outros erros).
+- Painel da TV com login real (migração do painel + função `admin`).
 
 ## Manual rápido — administração
 - Central de Produção: comece o dia aqui. Clique em qualquer número para ver os carros. Os números se sobrepõem.

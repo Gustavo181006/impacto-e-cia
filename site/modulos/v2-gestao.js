@@ -320,6 +320,7 @@ N.registrarPagina('indicadores', 'Indicadores', 1, function () {
   var ks = Object.keys(porEtapa);
   h += '<div class="card mt"><h2>Tempo médio por etapa</h2>' + (ks.length ? '<table class="mini"><thead><tr><th>Etapa</th><th class="n">Média (dias)</th><th class="n">Registros</th></tr></thead><tbody>' + ORDEM.filter(function (e) { return porEtapa[e]; }).map(function (e) { var l = porEtapa[e]; return '<tr><td>' + ETAPAS[e] + '</td><td class="n">' + media(l).toFixed(1).replace('.', ',') + '</td><td class="n">' + l.length + (l.length < AMOSTRA ? ' <span class="poucos sm">amostra pequena</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table>' : N.vazio('Dados insuficientes: o tempo por etapa passa a ser medido a partir das movimentações feitas na versão 2.0.')) +
     '<p class="sm mu">Origem: registro de entrada e saída de cada etapa (histórico da OS). Tempo de calendário, não horas trabalhadas.</p></div>';
+  if (!N.moduloAtivo('indicadores')) return h + N.nota('Indicadores básicos de entradas e entregas. Equipe, qualidade, seguradoras, cabine e financeiro: ligue “Indicadores completos” em Configurações → Módulos.');
   // equipe (sem ranking público; só dados agregados por pessoa no escritório)
   var linhas = N.funcAtivos().filter(function (f) { return f.tipo !== 'parceiro'; }).map(function (f) {
     var feitas = V2.ativ.filter(function (a) { return a.resp === f.id && N.situExec(a) === 'concluida' && noPeriodo(a.fim, ini, fim); });
@@ -408,6 +409,9 @@ N.registrarPagina('config', 'Configurações', 1, function () {
     '<div class="row mt" style="justify-content:flex-end"><button class="btn p" onclick="salvarPesos()">Salvar pesos</button></div>' +
     '<h3>Limite sugerido por coluna do quadro</h3><p class="sm mu">Opcional. Deixe vazio para não limitar.</p><div class="fg">' + ORDEM.filter(function (e) { return [3, 4, 5, 6, 7, 8, 11, 12].indexOf(e) >= 0; }).map(function (e) { return fld(ETAPAS[e], '<input type="number" min="0" id="wp_' + e + '" value="' + (wip[e] || '') + '">'); }).join('') + '</div>' +
     '<div class="row mt" style="justify-content:flex-end"><button class="btn p" onclick="salvarWip()">Salvar limites</button></div></div></div>';
+  h += '<div class="card mt"><h2>Módulos</h2><p class="sm mu">Sempre ligados: levantamento inicial, entrada desconhecida, Central de Produção, Quadro, Aguardando resolução e indicadores básicos. Os demais podem ser ligados aos poucos; desligar só esconde a tela, nada é apagado.</p><div class="chks" style="margin-left:0">' +
+    N.MODULOS.map(function (m) { return '<label class="chk"><input type="checkbox" class="cf_mod" value="' + m[0] + '"' + (N.moduloAtivo(m[0]) ? ' checked' : '') + '> ' + esc(m[1]) + '</label>'; }).join('') + '</div>' +
+    '<div class="row mt" style="justify-content:flex-end"><button class="btn p" onclick="salvarModulos()">Salvar módulos</button></div></div>';
   h += '<div class="card mt"><h2>Listas de conferência</h2><p class="sm mu">Um item por linha.</p><div class="fg">' + Object.keys(CHECK_PADRAO).map(function (t) { return fld(N.tipoNome(t), '<textarea id="ck_' + t + '" rows="3">' + esc(checklist(t).join('\n')) + '</textarea>'); }).join('') + '</div>' +
     '<div class="row mt" style="justify-content:flex-end"><button class="btn p" onclick="salvarChecklists()">Salvar listas</button></div></div>';
   return h;
@@ -423,5 +427,7 @@ window.remFeriado = function (k) { var c = N.cfg(); c.feriados = (c.feriados || 
 window.salvarPesos = function () { var p = {}, t = 0; ['risco', 'prazo', 'espera', 'proximidade', 'liberacao', 'admin'].forEach(function (k) { p[k] = Math.max(0, +val('pw_' + k) || 0); t += p[k]; }); if (t !== 100) return toast('Os pesos somam ' + t + '; precisam somar 100', 1); N.cfg().pesos = p; logA('⚙️', 'Pesos do planejamento alterados'); refresh(); toast('Pesos salvos'); };
 window.salvarWip = function () { var w = {}; [3, 4, 5, 6, 7, 8, 11, 12].forEach(function (e) { var v = +val('wp_' + e); if (v > 0) w[e] = v; }); N.cfg().wip = w; refresh(); toast('Limites salvos'); };
 window.salvarChecklists = function () { var c = N.cfg(); c.checklists = {}; Object.keys(CHECK_PADRAO).forEach(function (t) { var l = val('ck_' + t).split('\n').map(function (s) { return s.trim(); }).filter(Boolean); if (l.length && JSON.stringify(l) !== JSON.stringify(CHECK_PADRAO[t])) c.checklists[t] = l; }); refresh(); toast('Listas salvas'); };
-N.soAdmin(['salvarCfgCal', 'addFeriado', 'remFeriado', 'salvarPesos', 'salvarWip', 'salvarChecklists']);
+window.salvarModulos = function () { var m = {}; N.MODULOS.forEach(function (x) { m[x[0]] = false; }); document.querySelectorAll('.cf_mod:checked').forEach(function (x) { m[x.value] = true; }); N.cfg().modulos = m;
+  logA('⚙️', 'Módulos ativos: ' + (N.MODULOS.filter(function (x) { return m[x[0]]; }).map(function (x) { return x[1]; }).join(', ') || 'só os básicos')); refresh(); render(); toast('Módulos salvos'); };
+N.soAdmin(['salvarModulos', 'salvarCfgCal', 'addFeriado', 'remFeriado', 'salvarPesos', 'salvarWip', 'salvarChecklists']);
 })();

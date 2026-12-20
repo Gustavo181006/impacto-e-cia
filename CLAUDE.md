@@ -34,4 +34,6 @@ gere de novo e rode `testes/teste_demo.py`. Nunca apontar a demonstração para 
 ## Versão 2.0 (branch `dev/impacto-2.0`)
 Módulos em `site/modulos/` (ver `DESENVOLVIMENTO.md`). Dados novos em `operacional.V2` e `restrito.V2R`; `o.etapa` fica
 sempre 0–10 (etapas 11/12 em `o.etapaX`). Migrações ainda não aplicadas ficam em `supabase/pendentes/`.
-Testes: `testes/teste_telas.py`, `testes/teste_demo.py` e `testes/teste_v2.py` devem passar.
+Testes: `testes/teste_telas.py`, `testes/teste_demo.py`, `testes/teste_v2.py` e `testes/teste_estabilizacao.py` devem passar.
+Impedimentos: a regra fica em `V2N.impedimentos`; `o.bloq` é a projeção para o pátio (só motivo da lista fechada) e o banco recusa
+iniciar/concluir tarefa impedida (migração pendente `20261222090000`). A versão antiga descarta `V2` ao salvar: backup antes de reverter.

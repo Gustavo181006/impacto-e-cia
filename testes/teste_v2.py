@@ -92,8 +92,9 @@ with sync_playwright() as pw:
     links = pg.inner_text('#view')
     checar(rec and all(f'OS {i}' not in links.split('Orçamentos recusados')[0] for i in rec), 'recusado não aparece entre os entregues')
     p = J("""(function(){var p=V2.pend.find(function(x){return !x.resolvida&&!x.total});var o=getOS(p.os);var as=V2N.atividadesDaOS(o.id);
-      var afet=as.filter(function(a){return p.afeta.indexOf(a.tipo)>=0}),livres=as.filter(function(a){return p.afeta.indexOf(a.tipo)<0&&V2N.situExec(a)!=='concluida'});
-      return {afet:afet.map(function(a){return V2N.impedimentos(a,o).some(function(i){return /peça|Aguardando/.test(i.txt)})}),livres:livres.map(function(a){return V2N.impedimentos(a,o).filter(function(i){return i.tipo==='pend'}).length})}})()""")
+      var af=function(a){return (p.afeta||[]).indexOf(a.tipo)>=0||(p.ativs||[]).indexOf(a.id)>=0};
+      var afet=as.filter(af),livres=as.filter(function(a){return !af(a)&&V2N.situExec(a)!=='concluida'});
+      return {afet:afet.map(function(a){return V2N.impedimentos(a,o).some(function(i){return i.k==='pend'&&i.id===p.id})}),livres:livres.map(function(a){return V2N.impedimentos(a,o).filter(function(i){return i.k==='pend'&&i.id===p.id}).length})}})()""")
     checar(p['afet'] and all(p['afet']) and all(x == 0 for x in p['livres']), 'pendência parcial impede só as atividades afetadas')
     pg.evaluate("nav('kanban')")
     antes = J("(function(){var o=OS.find(function(x){return et(x)===3});return {id:o.id}})()")

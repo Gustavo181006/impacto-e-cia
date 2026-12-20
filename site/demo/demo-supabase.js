@@ -7,7 +7,7 @@
    Os dados fictícios são criados na primeira visita, com datas relativas ao dia de hoje. */
 (function () {
   'use strict';
-  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', SEMENTE = 2;
+  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', SEMENTE = 3;
   var mem = {};
   function ler(k) { try { return localStorage.getItem(k); } catch (e) { return mem[k] || null; } }
   function gravar(k, v) { try { localStorage.setItem(k, v); } catch (e) { mem[k] = v; } }
@@ -53,8 +53,24 @@
         servicos: (o.sol || []).filter(function (s) { return typeof s === 'string'; }),
         pecas: (o.pecas || []).map(function (p) { var x = { nome: p.nome, qtd: typeof p.qtd === 'number' ? p.qtd : 0, origem: ['Oficina', 'Seguradora', 'Cliente'].indexOf(p.origem) >= 0 ? p.origem : 'Oficina' };
           if (p.orc === true) x.orc = true; if (typeof p.chegou === 'boolean') x.chegou = p.chegou; if (p.chegouEm) x.chegouEm = p.chegouEm; return x; }),
+        etapa_x: [11, 12].indexOf(+o.etapaX) >= 0 ? +o.etapaX : null,
+        impedimento: o.bloq && o.bloq.total ? motivoPermitido(o.bloq.total) : null,
+        tarefas_impedidas: o.bloq && Array.isArray(o.bloq.tarefas) ? o.bloq.tarefas.filter(function (x) { return x && /^\d{1,12}$/.test(String(x.id)); }).slice(0, 200)
+          .map(function (x) { return x.livre === true ? { id: +x.id, livre: true } : { id: +x.id, motivo: motivoPermitido(x.motivo) }; }) : [],
         atualizado_em: agora() };
     });
+  }
+  // mesma lista de privado.motivo_patio (migração 20261222090000): texto livre nunca chega ao pátio
+  var MOTIVOS_OK = ['Aguardando peça', 'Aguardando seguradora', 'Autorização complementar', 'Aguardando cliente', 'Falta de material', 'Aguardando outro setor', 'Equipamento indisponível',
+    'Aguardando serviço terceirizado', 'Pendência de documentação', 'Necessidade de retrabalho', 'Outros', 'Aguardando autorização', 'Orçamento recusado'];
+  function motivoPermitido(m) { return MOTIVOS_OK.indexOf(m) >= 0 ? m : 'Outros'; }
+  // como privado.impedimento_tarefa: motivo se a tarefa não pode andar, null se pode
+  function impedimentoTarefa(t) {
+    var o = DB.os_patio.find(function (x) { return x.id === t.os_id; }); if (!o) return null;
+    var l = o.tarefas_impedidas || [];
+    if (l.some(function (x) { return x.id === t.id && x.livre; })) return null;
+    if (o.impedimento) return o.impedimento;
+    var x = l.find(function (y) { return y.id === t.id && y.motivo; }); return x ? x.motivo : null;
   }
 
   /* ---------------- tabelas (leitura conforme o papel, como as regras RLS) ---------------- */
@@ -79,7 +95,8 @@
   Consulta.prototype.maybeSingle = function () { this.um = true; return this; };
   Consulta.prototype.insert = function (d) { this.op = 'insert'; this.dados = d; return this; };
   Consulta.prototype.update = function (d) { this.op = 'update'; this.dados = d; return this; };
-  Consulta.prototype.then = function (ok, falha) { return depois(executar(this)).then(ok, falha); };
+  Consulta.prototype.then = function (ok, falha) { return depois(semRede() ? { data: null, error: new TypeError('Failed to fetch') } : executar(this)).then(ok, falha); };
+  function semRede() { return typeof navigator !== 'undefined' && navigator.onLine === false; }
   function executar(q) {
     abrir();
     var uid = uidAtual();
@@ -179,6 +196,8 @@
       t.responsavel = uid; evento(t, 'pegou', uid, uid); return null;
     }
     if (t.responsavel !== uid) throw Erro('Esta tarefa está designada a outro funcionário.', '42501', 403);
+    var imp = impedimentoTarefa(t);
+    if ((nome === 'iniciar_tarefa' || nome === 'concluir_tarefa') && imp && t.situacao !== 'concluida') throw Erro('Aguardando resolução: ' + imp + '. Fale com o escritório.', 'P0423', 409);
     if (nome === 'iniciar_tarefa') {
       if (t.situacao === 'concluida') throw Erro('Esta tarefa já foi concluída.');
       t.situacao = 'em_andamento'; t.iniciada_em = agora(); evento(t, 'iniciada', uid); return null;
@@ -300,6 +319,13 @@
     return [400, { erro: 'Ação desconhecida.' }];
   }
 
+  /* Só na demonstração: o login demo.painel pode ser aberto antes de alguém entrar como escritório. Nesse caso a tela da TV
+     usa estes dois atalhos para simular a publicação do escritório com os dados fictícios deste navegador. */
+  window.demoEscritorioSimulado = {
+    operacional: function () { abrir(); return copia(DB.docs.operacional); },
+    publicar: function (p) { abrir(); DB.painel = { dados: copia(p), atualizado_em: agora() }; salvar(); }
+  };
+
   /* ---------------- cliente no formato do supabase-js ---------------- */
   var ouvintes = [];
   function cliente() {
@@ -307,6 +333,7 @@
       from: function (t) { return new Consulta(t); },
       rpc: function (nome, args) {
         return depois(null).then(function () {
+          if (semRede()) return { data: null, error: new TypeError('Failed to fetch') };
           abrir(); var uid = uidAtual();
           try { var d = rpc(nome, args || {}, uid); salvar(); return { data: copia(d), error: null }; }
           catch (e) { salvar(); return { data: null, error: e }; }
@@ -394,7 +421,8 @@
 
   // tipo de serviço pelo texto (mesmas palavras-chave do sistema)
   function tipoServ(s) { s = String(s).toLowerCase();
-    if (/desmont/.test(s)) return 'desmontagem'; if (/lantern|martelinho|funil|solda/.test(s)) return 'lanternagem'; if (/prepar|massa|lix/.test(s)) return 'preparacao';
+    if (/lavagem interm/.test(s)) return 'lavagem'; if (/lavagem final/.test(s)) return 'higienizacao';
+    if (/desmont/.test(s)) return 'desmontagem'; if (/lanterna\b|farol|retrovisor/.test(s)) return 'montagem'; if (/lanternag|martelinho|funil|solda/.test(s)) return 'lanternagem'; if (/prepar|massa|lix/.test(s)) return 'preparacao';
     if (/pint|retoque|verniz/.test(s)) return 'pintura'; if (/polim|vitrif|cristaliz/.test(s)) return 'polimento'; if (/higien|lavag|limpez/.test(s)) return 'higienizacao';
     if (/troca|mont|alinham|friso|lanterna|retrovisor/.test(s)) return 'montagem'; return 'outro'; }
 
@@ -481,7 +509,7 @@
     var EQUIPE_ETAPA = { 3: 'Marcos Lima', 4: 'João Pereira', 5: 'Rafael Costa', 6: 'Diego Santos', 7: 'André Rocha', 8: 'Luís Ferreira' };
     var ocupadoT = {}, OS = [], osFin = {}, MOVS = [], TAR = [], EVT = [], seqT = 0, seqE = 0, FIN = [], fin = 0;
     var PECAS_OS = { 3: [['Para-choque dianteiro', 'Seguradora', false], ['Grade do para-choque', 'Seguradora', true]], 4: [['Tampa traseira', 'Seguradora', false], ['Emblema traseiro', 'Seguradora', false], ['Lanterna traseira direita', 'Cliente', true]],
-      7: [['Lanterna traseira esquerda', 'Oficina', true]], 13: [['Retrovisor direito', 'Cliente', true]], 17: [['Capô', 'Seguradora', true]], 14: [['Moldura da porta', 'Seguradora', true]] };
+      7: [['Lanterna traseira esquerda', 'Oficina', false]], 13: [['Retrovisor direito', 'Cliente', true]], 17: [['Capô', 'Seguradora', true]], 14: [['Moldura da porta', 'Seguradora', true]] };
     V.forEach(function (v, i) {
       var id = 1001 + i, e = v[5], cli = CLI[v[0]], ent = -v[6], seg = v[4] !== 'Particular', recusado = i === 19;
       var o = { id: id, cliente: cli, tel: CLIENTES[v[0]].tel, veiculo: v[1], placa: v[2], cor: v[3], origem: v[4], sinistro: seg ? 'DEMO-' + (48210 + i * 7) : '', etapa: e,
@@ -594,7 +622,8 @@
     FUNC.push({ id: 11, nome: 'Polidor Parceiro Exemplo', cargo: 'Polidor (parceiro)', adm: iso(-90), situ: 'Ativo', tarefas: 0, salario: 0, cpf: '—', tel: '—', hist: ['Parceiro externo'], tipo: 'parceiro', principal: 'polimento', comps: [] });
     var ORD = [0, 1, 2, 11, 3, 4, 5, 7, 6, 8, 12, 9, 10], EST = { desmontagem: 11, lanternagem: 3, lixamento: 4, preparacao: 4, pintura: 5, montagem: 7, polimento: 6, eletrica: 7, higienizacao: 8, conferencia: 12 };
     var RESP = { desmontagem: 9, lanternagem: 5, preparacao: 6, pintura: 3, montagem: 9, polimento: 7, higienizacao: 8 }, EH = { lanternagem: 6, preparacao: 4, pintura: 5, montagem: 2, higienizacao: 1.5 };
-    var V2 = { cfg: { implantacao: ymd(dia(-3)), checkpoints: { pintura: true }, feriados: [] }, pend: [], ativ: [], cabine: [], plano: {}, qual: [], retrab: [], fech: [], agParc: [], seq: 1 };
+    var V2 = { cfg: { implantacao: ymd(dia(-3)), checkpoints: { pintura: true }, feriados: [], tvPublicar: true,
+      modulos: { planejamento: true, cabine: true, qualidade: true, pecas: true, seguradoras: true, parceiros: true, indicadores: true, encerramento: true, tv: true } }, pend: [], ativ: [], cabine: [], plano: {}, qual: [], retrab: [], fech: [], agParc: [], seq: 1 };
     function nid() { return V2.seq++; }
     var emExec = {};
     OS.forEach(function (o, i) {
@@ -602,18 +631,24 @@
       if (i === 7) o.prioridade = 2; if (i === 10) o.prioridade = 1;
       if (o.etapa === 10 && i !== 19) { var c = -V[i][6], lg = []; o.tempos.forEach(function (dd, k) { lg.push({ e: k, ini: iso(c), fim: iso(c + dd), quem: 'Paula Mendes' }); c += dd; }); o.log = lg; }
       if (o.etapa < 2 || o.etapa > 8 || i === 19) return;
-      var tipos = {}; o.sol.forEach(function (s) { tipos[tipoServ(s)] = 1; });
-      if (tipos.pintura) { tipos.preparacao = 1; tipos.higienizacao = 1; } if (tipos.lanternagem) tipos.higienizacao = 1;
-      ['desmontagem', 'lanternagem', 'preparacao', 'pintura', 'montagem', 'polimento', 'higienizacao', 'outro'].forEach(function (tp) {
-        if (!tipos[tp]) return; var st = EST[tp], pos = st == null ? -1 : ORD.indexOf(st), atual = ORD.indexOf(o.etapa);
+      // uma atividade por serviço pedido (serviços independentes não são agrupados) + etapas exigidas, uma vez por OS
+      var lista = o.sol.map(function (s) { return { tp: tipoServ(s), desc: s }; }), tem = {};
+      lista.forEach(function (x) { tem[x.tp] = 1; });
+      (tem.pintura ? ['preparacao', 'higienizacao'] : []).concat(tem.lanternagem ? ['higienizacao'] : []).forEach(function (tp) { if (!tem[tp]) { tem[tp] = 1; lista.push({ tp: tp, desc: '' }); } });
+      var ORDT = ['desmontagem', 'lanternagem', 'lavagem', 'preparacao', 'pintura', 'montagem', 'polimento', 'higienizacao', 'outro'];
+      lista.sort(function (x, y) { return ORDT.indexOf(x.tp) - ORDT.indexOf(y.tp); });
+      lista.forEach(function (x, ix) {
+        var tp = x.tp, st = EST[tp], pos = st == null ? -1 : ORD.indexOf(st), atual = ORD.indexOf(o.etapa);
         var situ = st == null ? 'pendente' : pos < atual ? 'concluida' : pos === atual ? 'execucao' : 'pendente';
         if (situ === 'execucao' && (emExec[RESP[tp]] || i === 8)) situ = 'pendente'; // ninguém em dois carros ao mesmo tempo; Kwid parado pelo cliente
         if (situ === 'execucao') emExec[RESP[tp]] = 1;
         if (tp === 'polimento' && situ === 'execucao' && i === 12) situ = 'pendente'; // Toro: polimento aguarda o parceiro
-        var a = { id: nid(), os: o.id, tipo: tp, desc: o.sol.filter(function (s) { return tipoServ(s) === tp; }).join('; ') || '', resp: situ === 'pendente' && i % 3 === 0 ? null : RESP[tp] || null,
-          estH: i % 2 === 0 ? (EH[tp] || null) : null, situ: situ, deps: [], ordem: 0, regs: [], hist: [{ dt: o.entrada, quem: 'Paula Mendes', txt: 'Atividade criada' }] };
+        var a = { id: nid(), os: o.id, tipo: tp, desc: x.desc, resp: situ === 'pendente' && i % 3 === 0 ? null : RESP[tp] || null,
+          estH: i % 2 === 0 ? (EH[tp] || null) : null, situ: situ, deps: [], ordem: ix + 1, regs: [], hist: [{ dt: o.entrada, quem: 'Paula Mendes', txt: 'Atividade criada' }] };
+        var pcs = o.pecas.filter(function (pc) { var w = pc.nome.toLowerCase().split(' ')[0]; return x.desc && w.length >= 4 && new RegExp('(^|[^a-z])' + w + 's?([^a-z]|$)').test(x.desc.toLowerCase()); }).map(function (pc) { return pc.nome; });
+        if (pcs.length) a.pecas = pcs;
         if (situ !== 'pendente') a.ini = iso(-Math.max(1, V[i][8]), 8, 0); if (situ === 'concluida') { a.fim = iso(-Math.max(0, V[i][8] - 1), 16, 0); if (a.resp) a.regs.push({ dt: a.fim, func: a.resp, h: a.estH || 4, tipo: 'registrado' }); }
-        var tf = TAR.find(function (x) { return x.os_id === o.id && tipoServ(x.descricao.split(' — ')[0]) === tp; });
+        var tf = TAR.find(function (y) { return y.os_id === o.id && tipoServ(y.descricao.split(' — ')[0]) === tp && !V2.ativ.some(function (z) { return z.tarefa === y.id; }); });
         if (tf) { a.tarefa = tf.id; if (tf.situacao === 'em_andamento') { a.situ = 'execucao'; } }
         V2.ativ.push(a);
       });
@@ -623,7 +658,7 @@
       o.hist.unshift({ dt: iso(-3, 8, 30), quem: 'Paula Mendes', txt: 'Cadastrado no levantamento inicial (entrada desconhecida)' }); });
     OS[13].cor = '—'; // cadastro incompleto de propósito
     // pendências: total (cliente) e parcial (peça que só impede a montagem)
-    V2.pend.push({ id: nid(), os: 1008, motivo: 'Aguardando peça', desc: 'Lanterna traseira esquerda (fornecedor)', total: false, afeta: ['montagem'], resp: 'Administrativo', depende: 'Auto Peças Exemplo', prev: iso(2), prox: 'Confirmar envio', prio: 2, aberta: iso(-4, 10), ult: iso(-1, 15), resolvida: null, hist: [{ dt: iso(-4, 10), quem: 'Paula Mendes', txt: 'Pendência aberta: Aguardando peça' }] });
+    V2.pend.push({ id: nid(), os: 1008, motivo: 'Aguardando peça', desc: 'Lanterna traseira esquerda (fornecedor)', total: false, afeta: [], ativs: V2.ativ.filter(function (a) { return a.os === 1008 && /lanterna\b/i.test(a.desc); }).map(function (a) { return a.id; }), resp: 'Administrativo', depende: 'Auto Peças Exemplo', prev: iso(2), prox: 'Confirmar envio', prio: 2, aberta: iso(-4, 10), ult: iso(-1, 15), resolvida: null, hist: [{ dt: iso(-4, 10), quem: 'Paula Mendes', txt: 'Pendência aberta: Aguardando peça' }] });
     V2.pend.push({ id: nid(), os: 1009, motivo: 'Aguardando cliente', desc: 'Cliente decide se troca ou repara o para-lama', total: true, afeta: [], resp: 'Paula Mendes', depende: 'Cliente', prev: iso(-1), prox: 'Ligar de novo pela manhã', prio: 1, aberta: iso(-2, 9), ult: iso(-2, 9), resolvida: null, hist: [{ dt: iso(-2, 9), quem: 'Paula Mendes', txt: 'Pendência aberta: Aguardando cliente' }] });
     V2.pend.push({ id: nid(), os: 1012, motivo: 'Falta de material', desc: 'Verniz chegou', total: false, afeta: ['pintura'], resp: 'Administrativo', prio: 1, aberta: iso(-6, 9), ult: iso(-5, 11), resolvida: iso(-5, 11), hist: [{ dt: iso(-6, 9), quem: 'Paula Mendes', txt: 'Pendência aberta' }, { dt: iso(-5, 11), quem: 'Paula Mendes', txt: 'Resolvida' }] });
     // seguradoras
@@ -649,6 +684,21 @@
     V2.retrab.push({ id: nid(), os: 1015, servico: 'pintura', problema: 'Pequeno escorrimento na porta', causa: '', detectado: 'Conferência interna', situ: 'aberto', horas: null, dt: iso(-1, 16), quem: 'Paula Mendes', obs: '', hist: [] });
     // parceiro: polimento agendado no próximo dia útil
     V2.agParc.push({ id: nid(), func: 11, data: ymd(util(1)), horas: 6, os: 1013, servico: 'Polimento geral', situ: 'confirmado', hist: [] });
+    // impedimentos vistos pelo pátio (o sistema recalcula a cada gravação do escritório; aqui, a mesma regra para o primeiro acesso)
+    OS.forEach(function (o) {
+      if (o.etapa === 10 && !o.comercial) return;
+      if (o.comercial) { o.bloq = { total: 'Orçamento recusado', tarefas: [] }; return; }
+      var tot = o.etapa === 0 || (o.seg && o.seg.situAut === 'pendente') ? 'Aguardando autorização' : (V2.pend.filter(function (p) { return p.os === o.id && p.total && !p.resolvida; })[0] || {}).motivo || null;
+      var tar = [];
+      if (!tot) V2.ativ.forEach(function (a) {
+        if (a.os !== o.id || !a.tarefa || a.situ === 'concluida') return;
+        var p = V2.pend.filter(function (x) { return x.os === o.id && !x.resolvida && ((x.afeta || []).indexOf(a.tipo) >= 0 || (x.ativs || []).indexOf(a.id) >= 0); })[0];
+        var falta = o.pecas.filter(function (pc) { return pc.chegou === false; }).map(function (pc) { return pc.nome; });
+        var pecaFalta = a.pecas ? a.pecas.some(function (n) { return falta.indexOf(n) >= 0; }) : a.tipo === 'montagem' && falta.length > 0;
+        if (p) tar.push({ id: a.tarefa, motivo: p.motivo }); else if (pecaFalta) tar.push({ id: a.tarefa, motivo: 'Aguardando peça' });
+      });
+      o.bloq = { total: tot, tarefas: tar };
+    });
     var V2R = { retrab: {}, parc: {} }; V2R.retrab[V2.retrab[0].id] = { valor: 180, jaNaOS: false }; V2R.parc[V2.agParc[0].id] = { valor: 350 };
 
     var op = { V2: V2, OS: OS, ESTOQUE: ESTOQUE.map(function (p) { var c = Object.assign({}, p); delete c.custo; return c; }), FUNC: FUNC.map(function (f) { var c = { id: f.id, nome: f.nome, cargo: f.cargo, situ: f.situ }; ['comps', 'principal', 'tipo', 'dispIni', 'dispFim', 'jornada', 'ausencias', 'usuario'].forEach(function (k) { if (f[k] != null) c[k] = f[k]; }); return c; }),
