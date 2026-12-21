@@ -1,7 +1,29 @@
 # Plano de homologação da 2.0
 
-Situação: **preparado, ainda não executado em banco**. As migrações de `supabase/pendentes/` tiveram só a sintaxe validada (pglast).
-A demonstração imita as regras em JavaScript, então não comprova o SQL, o RLS nem os acessos simultâneos.
+Situação: **etapa 1 executada e aprovada em 21/12/2026** (opção A, GitHub Actions em repositório privado, dados fictícios).
+Produção não foi acessada nem alterada.
+
+## Resultado (última execução, commit `cf39f41`; suítes de tela no `8862f5d`)
+| Bloco | Verificações | Falhas |
+|---|---|---|
+| `homologacao/teste_banco.py`: quatro migrações, permissões, concorrência, fila, impedimentos, TV, V2/V2R, backup, reversão, reaplicação | 96 | 0 |
+| `homologacao/teste_navegador.py`: telas reais no banco real, celular offline, fotos, TV, página antiga, estado da fase 1 | 36 | 0 |
+| Cinco suítes de tela (57 + 37 + 51 + 59 + 82) | 286 | 0 |
+
+Consumo: 5 execuções, 22 minutos da franquia; nenhum artefato nem cache guardado.
+
+Encontrado e corrigido:
+- **Defeito:** a reversão de `20261223` deixava duas funções internas no banco (sem perda de dados). Agora remove tudo.
+- Testes: três expectativas erradas ou ambiente do próprio teste (leitura do próprio cadastro pela TV, peça com nome repetido e página
+  antiga injetada, que o Chrome tratava como externa).
+
+Limites desta etapa: não prova sinal ruim em celular de verdade, a TV física, nem que a estrutura da produção seja igual às migrações do
+repositório. O backup foi restaurado com dados fictícios; o da produção ainda não existe.
+
+Na fase 1 só com `20261224`, tudo funciona, mas o escritório **não** consegue registrar tarefas do pátio (a tela avisa). Como isso é um requisito,
+recomenda-se aplicar `20261222` e `20261223` na mesma janela, logo depois de conferir o site.
+
+Ao juntar com `main`, há conflito só em `site/demo/sistema/index.html`, que é gerado: rodar `python3 demo/gerar_demo.py` e gravar.
 
 ## 1. Ambiente (reavaliado em 21/12/2026, sem Docker no Mac)
 | Opção | Peso no Mac | Custo | Situação |

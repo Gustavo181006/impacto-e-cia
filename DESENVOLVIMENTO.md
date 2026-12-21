@@ -191,7 +191,7 @@ segundo pintor, 8h30 por dia). "Restaurar dados" mantém o cenário.
 
 Testes: `teste_registro_escritorio.py` (82 verificações).
 
-### O que depende de banco de homologação (não testado de verdade)
+### O que dependia de banco de homologação (testado em 21/12/2026; ver `HOMOLOGACAO.md`)
 - A migração `20261222090000_impedimentos_patio.sql` rodando num PostgreSQL/Supabase real (sintaxe validada, execução não).
 - `iniciar_tarefa`/`concluir_tarefa` recusando com P0423 via API real e o texto chegando ao celular.
 - Regras de acesso (RLS) de `os_patio` com as colunas novas para os papéis `patio`, `painel` e anônimo.
