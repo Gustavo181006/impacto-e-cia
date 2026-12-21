@@ -5,6 +5,7 @@
 //   node backup.mjs restaurar-fotos ARQUIVO   continua só o envio das fotos, se ele tiver sido interrompido
 //   node backup.mjs extrair ARQUIVO PASTA  abre em arquivos legíveis (SEM criptografia: apague depois)
 // Senhas são digitadas na hora e nunca gravadas nem mostradas. Criptografia: scrypt + AES-256-GCM (do próprio Node).
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,21 +38,36 @@ async function fraseNova() {
   if (await perguntar('Repita a frase', 'BKP_FRASE') !== f) morrer('as frases não conferem.');
   return f;
 }
+const projetoReal = () => fs.readFileSync(path.join(AQUI, '..', 'site', 'config.js'), 'utf8').match(/https:\/\/([a-z0-9]+)\.supabase\.co/)[1];
 async function conectar(somenteLeitura) {
   const { default: pg } = await import('pg');
-  const host = process.env.BKP_HOST || await perguntar('Endereço do banco (Connect → Session pooler → host)', 'BKP_HOST', { oculto: false });
-  const local = ['127.0.0.1', 'localhost'].includes(host);
-  const user = process.env.BKP_USUARIO || await perguntar('Usuário do banco (postgres.<projeto>)', 'BKP_USUARIO', { oculto: false });
-  let ssl = false;
+  let tentativas; // copiar: endereço da produção já preenchido (direto e, se a internet não tiver IPv6, pelo intermediário); restaurar: sempre pergunta
+  if (process.env.BKP_HOST) tentativas = [[process.env.BKP_HOST, process.env.BKP_USUARIO || 'postgres']];
+  else if (somenteLeitura) { const r = projetoReal(); tentativas = [[`db.${r}.supabase.co`, 'postgres'], ...['aws-1', 'aws-0'].map((x) => [`${x}-sa-east-1.pooler.supabase.com`, 'postgres.' + r])]; }
+  else tentativas = [[await perguntar('Endereço do banco de DESTINO (db.<projeto>.supabase.co)', '', { oculto: false }), 'postgres']];
+  const local = ['127.0.0.1', 'localhost'].includes(tentativas[0][0]); let ssl = false;
   if (!local) {
     const ca = path.join(AQUI, 'supabase-ca.crt');
-    if (!fs.existsSync(ca)) morrer('falta backup/supabase-ca.crt (painel do Supabase → Database Settings → SSL → Download certificate).');
+    if (!fs.existsSync(ca)) morrer('falta o certificado backup/supabase-ca.crt (ver LEIA-ME.md).');
     ssl = { ca: fs.readFileSync(ca, 'utf8'), rejectUnauthorized: true };
   }
-  const c = new pg.Client({ host, user, port: Number(process.env.BKP_PORTA || 5432), database: 'postgres', password: await perguntar('Senha do banco', 'BKP_SENHA_BANCO'), ssl, statement_timeout: 300000, application_name: 'impacto-backup' });
-  await c.connect();
-  await c.query(somenteLeitura ? 'begin isolation level repeatable read read only' : 'begin');
-  return { c, local, projeto: user.split('.')[1] || 'local' };
+  const password = await perguntar('Senha do banco', 'BKP_SENHA_BANCO');
+  for (const [host, user] of tentativas) {
+    const c = new pg.Client({ host, user, port: Number(process.env.BKP_PORTA || 5432), database: 'postgres', password, ssl, statement_timeout: 300000, connectionTimeoutMillis: 15000, application_name: 'impacto-backup' });
+    try { await c.connect(); } catch (e) {
+      if (e.code === '28P01') morrer('senha do banco incorreta. Nada foi feito.');
+      if (host !== tentativas.at(-1)[0] && (/timeout|not found/i.test(e.message) || ['ENETUNREACH', 'EHOSTUNREACH', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNREFUSED'].includes(e.code))) continue;
+      throw e;
+    }
+    await c.query(somenteLeitura ? 'begin isolation level repeatable read read only' : 'begin');
+    if (somenteLeitura && (await c.query('show transaction_read_only')).rows[0].transaction_read_only !== 'on') morrer('o banco não confirmou o modo somente leitura.');
+    return { c, local, projeto: local ? 'local' : user.split('.')[1] || host.split('.')[1] };
+  }
+}
+// o que está no ar (migrações, função do servidor e site), para reconstruir sem depender do GitHub
+function programa() {
+  const v = fs.readFileSync(path.join(AQUI, 'versao-no-ar.txt'), 'utf8').trim(), git = (...a) => execFileSync('git', ['-C', path.join(AQUI, '..'), ...a], { maxBuffer: 1e8 });
+  return { v, arquivos: git('ls-tree', '-r', '--name-only', '-z', v, 'supabase', 'site').toString().split('\0').filter((f) => f && !f.startsWith('site/demo/')).map((f) => [f, git('show', `${v}:${f}`)]) };
 }
 async function acessoFotos(projeto, local) {
   const url = process.env.BKP_URL || (local ? morrer('defina BKP_URL.') : `https://${projeto}.supabase.co`);
@@ -101,24 +117,26 @@ async function verificar(arquivo, frase) {
   const visto = {}; let man;
   for await (const e of entradas(arquivo, frase)) { if (e.nome === 'manifesto.json') man = JSON.parse(e.dados); else visto[e.nome] = sha(e.dados); }
   if (!man) morrer('backup sem manifesto.');
-  const esp = Object.fromEntries([...man.tabelas.map((t) => [`tabela/${t.nome}`, t.sha256]), ...man.fotos.map((x) => [`foto/${x.nome}`, x.sha256]), ['estrutura.json', man.estrutura]]);
+  const esp = Object.fromEntries([...man.tabelas.map((t) => [`tabela/${t.nome}`, t.sha256]), ...man.fotos.map((x) => [`foto/${x.nome}`, x.sha256]), ...man.programa.map((x) => [`programa/${x.nome}`, x.sha256]), ['estrutura.json', man.estrutura]]);
   for (const k of new Set([...Object.keys(esp), ...Object.keys(visto)])) if (esp[k] !== visto[k]) morrer('conteúdo não confere: ' + k);
   return man;
 }
-const resumo = (m) => { console.log(`Backup de ${m.criado} · projeto ${m.projeto} · Postgres ${m.postgres}`); for (const t of m.tabelas) console.log(`  ${t.nome.padEnd(34)} ${String(t.linhas).padStart(6)} linhas`); console.log(`  fotos: ${m.fotos.length} (${(m.fotos.reduce((s, x) => s + x.tamanho, 0) / 1048576).toFixed(1)} MB)`); };
+const resumo = (m) => { console.log(`Backup de ${m.criado} · projeto ${m.projeto} · Postgres ${m.postgres}`); for (const t of m.tabelas) console.log(`  ${t.nome.padEnd(34)} ${String(t.linhas).padStart(6)} linhas`); console.log(`  fotos: ${m.fotos.length} (${(m.fotos.reduce((s, x) => s + x.tamanho, 0) / 1048576).toFixed(1)} MB)`); console.log(`  programa no ar: ${m.programa.length} arquivos (versão ${m.versao.slice(0, 7)})`); };
 
 async function fazer(arquivo) {
   const frase = await fraseNova(), { c, local, projeto } = await conectar(true);
   const lista = (await c.query(`select n.nspname || '.' || k.relname t from pg_class k join pg_namespace n on n.oid = k.relnamespace where k.relkind = 'r' and n.nspname in ('public', 'privado') order by 1`)).rows.map((r) => r.t);
   const fotos = (await c.query('select name, metadata->>\'mimetype\' tipo, (metadata->>\'size\')::bigint tam from storage.objects where bucket_id = $1 order by name', [BALDE])).rows;
-  const man = { formato: 1, criado: new Date().toISOString(), projeto, postgres: (await c.query('show server_version')).rows[0].server_version, tabelas: [], fotos: [] };
+  const prog = programa(), man = { formato: 1, versao: prog.v, programa: [], criado: new Date().toISOString(), projeto, postgres: (await c.query('show server_version')).rows[0].server_version, tabelas: [], fotos: [] };
   async function* tudo() {
     for (const t of [...LOGIN, ...lista]) { // cada linha vira um JSON gerado pelo próprio banco: nenhum número ou data passa pelo JavaScript
       const l = (await c.query({ text: `select to_jsonb(x)::text from ${nomeSql(t)} x order by 1`, rowMode: 'array' })).rows.map((r) => r[0]);
+      const n = Number((await c.query(`select count(*) n from ${nomeSql(t)}`)).rows[0].n); if (n !== l.length) throw new Error(`${t}: contagem diferente (${n} × ${l.length})`);
       const d = Buffer.from(l.join('\n')); man.tabelas.push({ nome: t, linhas: l.length, sha256: sha(d) }); yield entrada('tabela/' + t, d);
     }
     const est = Buffer.from((await c.query({ text: fs.readFileSync(path.join(AQUI, '..', 'homologacao', 'estrutura.sql'), 'utf8'), rowMode: 'array' })).rows.map((r) => JSON.stringify(r[0]))[0]);
     man.estrutura = sha(est); yield entrada('estrutura.json', est);
+    for (const [f, d] of prog.arquivos) { man.programa.push({ nome: f, sha256: sha(d) }); yield entrada('programa/' + f, d); }
     if (fotos.length) {
       const pedir = await acessoFotos(projeto, local);
       for (const f of fotos) {
@@ -131,7 +149,8 @@ async function fazer(arquivo) {
   }
   await gravar(arquivo, frase, tudo()); await c.query('rollback'); await c.end();
   decifrador.chave = undefined; resumo(await verificar(arquivo, frase));
-  console.log(`\nPronto e conferido: ${arquivo} (${(fs.statSync(arquivo).size / 1024).toFixed(0)} KB)\nSHA-256: ${sha(fs.readFileSync(arquivo))}`);
+  console.log('\nContagem no banco e no backup: iguais em todas as tabelas (mesma leitura, somente leitura).');
+  console.log(`Pronto e conferido: ${arquivo} (${(fs.statSync(arquivo).size / 1024).toFixed(0)} KB)\nSHA-256: ${sha(fs.readFileSync(arquivo))}`);
 }
 async function restaurar(arquivo) {
   const frase = await perguntar('Frase secreta do backup', 'BKP_FRASE'), man = await verificar(arquivo, frase); resumo(man);

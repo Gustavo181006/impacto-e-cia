@@ -50,6 +50,7 @@ c, s, _ = bkp('restaurar', A); checar(c != 0 and 'já tem usuários' in s and di
 c, s, _ = bkp('fazer', A); checar(c != 0 and open(A, 'rb').read() == bruto, 'não sobrescreve um backup existente', s)
 P = os.path.join(TMP, 'aberto'); c, s, _ = bkp('extrair', A, P); linhas = open(os.path.join(P, 'tabela', 'public.sistema_doc.jsonl'), encoding='utf-8').read().split('\n') if c == 0 else []; checar(len(linhas) == 2 and any('V2' in json.loads(l)['valor'] for l in linhas), 'extrai em arquivos legíveis, para recuperar só uma parte', s)
 
+checar(os.path.exists(os.path.join(P, 'programa', 'supabase', 'functions', 'admin', 'index.ts')) and open(os.path.join(P, 'programa', 'site', 'sistema', 'index.html'), encoding='utf-8').read() == subprocess.run(['git', '-C', RAIZ, 'show', 'fef9c9c:site/sistema/index.html'], capture_output=True, text=True, encoding='utf-8').stdout, 'o programa que está no ar vai junto')
 print('== Perda total e restauração =='); esvaziar(); checar(not fotos() and all(v.startswith('0 ') for v in digital().values()), 'tudo apagado (dados, logins e fotos)')
 c, s, t = bkp('restaurar', A); checar(c == 0, f'restaura em {t:.1f} s', s); d = digital(); checar(d == antes, f'{len(d)} tabelas idênticas, linha a linha', {k: (antes[k], d.get(k)) for k in antes if antes[k] != d.get(k)})
 checar(fotos() == fs_ and all(baixar(n) == bytes_[n] for n in fs_), 'fotos idênticas, byte a byte')
