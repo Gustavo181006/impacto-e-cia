@@ -8,7 +8,7 @@ if PROD in URL or PROD in DB or '127.0.0.1' not in DB: sys.exit('PARADO: só rod
 m = re.match(r'postgres(?:ql)?://([^:]+):([^@]+)@([^:]+):(\d+)/', DB); FALHAS, OKS = [], []
 FRASE = os.environ.get('HML_FRASE') or secrets.token_urlsafe(24)
 AMB = dict(os.environ, BKP_USUARIO=m[1], BKP_SENHA_BANCO=m[2], BKP_HOST=m[3], BKP_PORTA=m[4], BKP_URL=URL, BKP_CHAVE_SECRETA=SECRETA, BKP_FRASE=FRASE)
-def checar(c, nome, det=''): (OKS if c else FALHAS).append(nome); print(('  OK  ' if c else '  FALHOU ') + nome + ('' if c or det == '' else f' → {str(det)[:700]}'), flush=True)
+def checar(c, nome, det=''): (OKS if c else FALHAS).append(nome); print(('  OK  ' if c else '  FALHOU ') + nome + ('' if c or det == '' else f' → {str(det)[-700:]}'), flush=True)
 def sql(q):
     r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-qAt'], input=q, capture_output=True, text=True)
     if r.returncode: raise RuntimeError(r.stderr[-500:])
@@ -24,14 +24,22 @@ def tabelas(): return sql("select n.nspname || '.' || c.relname from pg_class c 
 def digital(): return {t: sql(f"select count(*) || ' ' || coalesce(md5(string_agg(to_jsonb(x)::text, '|' order by to_jsonb(x)::text)), '-') from {t} x") for t in tabelas()}
 def fotos(): return sorted(sql("select name from storage.objects where bucket_id = 'fotos-os'").split('\n')) if sql("select count(*) from storage.objects where bucket_id = 'fotos-os'") != '0' else []
 def baixar(n): return http('GET', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)[1]
+def apagar_fotos():
+    if fotos():
+        r = http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': fotos()}, chave=SECRETA)
+        if r[0] >= 300 or fotos(): raise RuntimeError(f'não apagou as fotos: {r}')
 def esvaziar():
-    for n in fotos(): http('DELETE', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)
+    apagar_fotos()
     sql("truncate " + ', '.join(t for t in tabelas() if t.startswith(('public.', 'privado.'))) + " restart identity cascade; delete from auth.users")
 
 print('== Backup criptografado ==')
+def enviar(n, dados):
+    h = {'apikey': SECRETA, 'Content-Type': 'image/png'}; urllib.request.urlopen(urllib.request.Request(URL + '/storage/v1/object/fotos-os/' + urllib.request.quote(n), method='POST', headers=h, data=dados), timeout=60).read()
 if '--antes' in sys.argv:  # cópia do banco ainda sem as migrações novas, para provar que ela serve depois da atualização
     c, s, t = bkp('fazer', os.path.join(TMP, 'antes.icb')); checar(c == 0, 'cópia do banco na estrutura atual da produção', s); print(s); sys.exit(1 if FALHAS else 0)
-A = os.path.join(TMP, 'depois.icb'); antes, fs_ = digital(), fotos(); bytes_ = {n: baixar(n) for n in fs_}; est = sql(open(os.path.join(RAIZ, 'homologacao', 'estrutura.sql'), encoding='utf-8').read())
+A = os.path.join(TMP, 'depois.icb'); 
+for i in range(12): enviar(f'{1000 + i}/{i}/foto {i}.png', secrets.token_bytes(700_000))  # tamanho parecido com o de uma foto real (limite: 1 MB)
+antes, fs_ = digital(), fotos(); bytes_ = {n: baixar(n) for n in fs_}; est = sql(open(os.path.join(RAIZ, 'homologacao', 'estrutura.sql'), encoding='utf-8').read())
 c, s, t = bkp('fazer', A); checar(c == 0 and len(fs_) > 0, f'faz a cópia de {len(antes)} tabelas e {len(fs_)} foto(s) em {t:.1f} s', s); print(s)
 checar(digital() == antes, 'fazer a cópia não muda nada no banco')
 bruto = open(A, 'rb').read(); checar(b'Fict' not in bruto and b'operacional' not in bruto and FRASE.encode() not in bruto, 'arquivo ilegível sem a frase')
@@ -51,6 +59,9 @@ def entra(u):
 adm, pat = entra('chefe.ficticio'), entra('lanterneiro.ficticio'); checar(adm and pat, 'administrador e pátio entram com as mesmas senhas')
 st, b = http('POST', '/rest/v1/rpc/criar_tarefa', {'p_os': json.loads(sql("select json_agg(id) from (select id from public.os_patio limit 1) x"))[0], 'p_descricao': 'Depois da restauração', 'p_funcao': int(sql('select min(id) from public.funcoes'))}, Authorization='Bearer ' + (adm or '')); checar(st == 200, 'o sistema grava normalmente depois (numeração continua)', b)
 
+if len(fs_) > 3:
+    http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': fs_[:3]}, chave=SECRETA); falta = len(fs_) - len(fotos()); c, s, _ = bkp('restaurar-fotos', A)
+    checar(c == 0 and falta == 3 and '3 enviadas' in s and fotos() == fs_, 'envio de fotos interrompido: continua só com as que faltam', s[-300:])
 if os.path.exists(os.path.join(TMP, 'antes.icb')):
     print('== Cópia feita ANTES da atualização, restaurada DEPOIS dela =='); esvaziar(); c, s, t = bkp('restaurar', os.path.join(TMP, 'antes.icb')); checar(c == 0, f'restaura em {t:.1f} s', s)
     checar(sql("select count(*) from public.os_patio") == '30' and entra('chefe.ficticio'), 'OS e login de volta, colunas novas com o valor padrão')

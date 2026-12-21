@@ -2,6 +2,7 @@
 //   node backup.mjs fazer ARQUIVO        lê tudo (transação só de leitura) e grava um único arquivo criptografado
 //   node backup.mjs conferir ARQUIVO     decifra em memória e confere cada tabela e foto; não precisa de internet
 //   node backup.mjs restaurar ARQUIVO    só em banco com a estrutura criada e SEM usuários; nunca sobrescreve
+//   node backup.mjs restaurar-fotos ARQUIVO   continua só o envio das fotos, se ele tiver sido interrompido
 //   node backup.mjs extrair ARQUIVO PASTA  abre em arquivos legíveis (SEM criptografia: apague depois)
 // Senhas são digitadas na hora e nunca gravadas nem mostradas. Criptografia: scrypt + AES-256-GCM (do próprio Node).
 import crypto from 'node:crypto';
@@ -155,12 +156,24 @@ async function restaurar(arquivo) {
     for (const t of man.tabelas) { const n = Number((await c.query(`select count(*) n from ${nomeSql(t.nome)}`)).rows[0].n); if (n !== t.linhas) throw new Error(`${t.nome}: ${n} linhas, esperado ${t.linhas}`); }
     await c.query('commit');
   } catch (e) { await c.query('rollback'); await c.end(); morrer('nada foi gravado. ' + e.message); }
-  await c.end();
-  if (fotos.length) {
-    const pedir = await acessoFotos(projeto, local), tipo = Object.fromEntries(man.fotos.map((f) => [f.nome, f.tipo]));
-    for await (const e of entradas(arquivo, frase)) if (e.nome.startsWith('foto/')) { const n = e.nome.slice(5), r = await pedir('POST', n, e.dados, tipo[n]); if (!r.ok) morrer(`banco restaurado, mas a foto ${n} falhou (HTTP ${r.status}).`); }
+  await c.end(); console.log(`\nBanco restaurado: ${man.tabelas.length} tabelas.`);
+  if (fotos.length) await enviarFotos(arquivo, frase, man, projeto, local);
+}
+// separado para poder ser retomado: foto que já está lá e é idêntica é pulada; diferente, para (nunca sobrescreve)
+async function enviarFotos(arquivo, frase, man, projeto, local) {
+  const pedir = await acessoFotos(projeto, local), info = Object.fromEntries(man.fotos.map((f) => [f.nome, f])); let novas = 0, iguais = 0;
+  for await (const e of entradas(arquivo, frase)) {
+    if (!e.nome.startsWith('foto/')) continue;
+    const n = e.nome.slice(5), r = await pedir('POST', n, e.dados, info[n].tipo); if (r.ok) { novas++; continue; }
+    const j = await pedir('GET', n); if (j.ok && sha(Buffer.from(await j.arrayBuffer())) === info[n].sha256) { iguais++; continue; }
+    morrer(`o banco está restaurado, mas a foto ${n} não foi enviada (HTTP ${r.status}). Rode "restaurar-fotos" para continuar.`);
   }
-  console.log(`\nRestaurado: ${man.tabelas.length} tabelas e ${fotos.length} fotos.`);
+  console.log(`Fotos: ${novas} enviadas, ${iguais} já estavam lá.`);
+}
+async function restaurarFotos(arquivo) {
+  const frase = await perguntar('Frase secreta do backup', 'BKP_FRASE'), man = await verificar(arquivo, frase); resumo(man);
+  const projeto = process.env.BKP_URL ? 'local' : await perguntar('Código do projeto de destino', 'BKP_PROJETO', { oculto: false });
+  await enviarFotos(arquivo, frase, man, projeto, false);
 }
 async function extrair(arquivo, pasta) {
   if (!pasta || fs.existsSync(pasta)) morrer('informe uma pasta que ainda não existe.');
@@ -169,11 +182,12 @@ async function extrair(arquivo, pasta) {
   console.log(`\nAtenção: ${raiz} contém dados SEM criptografia. Apague a pasta ao terminar.`);
 }
 const [acao, arquivo, pasta] = process.argv.slice(2);
-if (!arquivo || !['fazer', 'conferir', 'restaurar', 'extrair'].includes(acao)) morrer('use: node backup.mjs fazer|conferir|restaurar|extrair ARQUIVO [PASTA]');
+if (!arquivo || !['fazer', 'conferir', 'restaurar', 'restaurar-fotos', 'extrair'].includes(acao)) morrer('use: node backup.mjs fazer|conferir|restaurar|restaurar-fotos|extrair ARQUIVO [PASTA]');
 try {
   if (acao === 'fazer') await fazer(arquivo);
   if (acao === 'conferir') { resumo(await verificar(arquivo, await perguntar('Frase secreta do backup', 'BKP_FRASE'))); console.log('\nArquivo íntegro.'); }
   if (acao === 'restaurar') await restaurar(arquivo);
+  if (acao === 'restaurar-fotos') await restaurarFotos(arquivo);
   if (acao === 'extrair') await extrair(arquivo, pasta);
   process.exit(0);
 } catch (e) { morrer(e.message); }

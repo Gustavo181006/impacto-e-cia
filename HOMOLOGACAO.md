@@ -1,7 +1,7 @@
 # Plano de homologação da 2.0
 
 Situação: **etapa 1 executada e aprovada em 21/12/2026** (opção A, GitHub Actions em repositório privado, dados fictícios).
-Produção não foi acessada nem alterada.
+Produção não foi alterada. Ver também `IMPLANTACAO.md` (comparação com a produção e plano) e `backup/LEIA-ME.md`.
 
 ## Resultado (última execução, commit `cf39f41`; suítes de tela no `8862f5d`)
 | Bloco | Verificações | Falhas |
@@ -23,7 +23,7 @@ repositório. O backup foi restaurado com dados fictícios; o da produção aind
 Na fase 1 só com `20261224`, tudo funciona, mas o escritório **não** consegue registrar tarefas do pátio (a tela avisa). Como isso é um requisito,
 recomenda-se aplicar `20261222` e `20261223` na mesma janela, logo depois de conferir o site.
 
-Ao juntar com `main`, há conflito só em `site/demo/sistema/index.html`, que é gerado: rodar `python3 demo/gerar_demo.py` e gravar.
+A junção com `main` já foi feita nesta branch: o único conflito era `site/demo/sistema/index.html`, que é gerado.
 
 ## 1. Ambiente (reavaliado em 21/12/2026, sem Docker no Mac)
 | Opção | Peso no Mac | Custo | Situação |
