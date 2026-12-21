@@ -3,25 +3,27 @@
 Situação: **etapa 1 executada e aprovada em 21/12/2026** (opção A, GitHub Actions em repositório privado, dados fictícios).
 Produção não foi alterada. Ver também `IMPLANTACAO.md` (comparação com a produção e plano) e `backup/LEIA-ME.md`.
 
-## Resultado (última execução, commit `cf39f41`; suítes de tela no `8862f5d`)
-| Bloco | Verificações | Falhas |
+## Resultado (execução final, commit `034d08e`, 21/12/2026)
+| Bloco | Fase 1 exata | Versão completa (com TV) |
 |---|---|---|
-| `homologacao/teste_banco.py`: quatro migrações, permissões, concorrência, fila, impedimentos, TV, V2/V2R, backup, reversão, reaplicação | 96 | 0 |
-| `homologacao/teste_navegador.py`: telas reais no banco real, celular offline, fotos, TV, página antiga, estado da fase 1 | 36 | 0 |
-| Cinco suítes de tela (57 + 37 + 51 + 59 + 82) | 286 | 0 |
+| `teste_banco.py` | 85 ok, 0 falhas | 99 ok, 0 falhas |
+| `teste_navegador.py` | 32 ok, 0 falhas | 36 ok, 0 falhas |
+| `teste_backup.py` | 19 ok, 0 falhas | 19 ok, 0 falhas |
 
-Consumo: 5 execuções, 22 minutos da franquia; nenhum artefato nem cache guardado.
+Cinco suítes de tela (57 + 37 + 51 + 59 + 82): 286 ok, 0 falhas.
+
+**Fase 1 exata** = `supabase/pendentes/fase1/aplicar.sql`, site desta branch e a função `admin` que está no ar. Inclui a migração aplicada com
+três páginas abertas (antiga, nova e celular), sem recarregar nenhuma.
 
 Encontrado e corrigido:
 - **Defeito:** a reversão de `20261223` deixava duas funções internas no banco (sem perda de dados). Agora remove tudo.
 - Testes: três expectativas erradas ou ambiente do próprio teste (leitura do próprio cadastro pela TV, peça com nome repetido e página
   antiga injetada, que o Chrome tratava como externa).
 
-Limites desta etapa: não prova sinal ruim em celular de verdade, a TV física, nem que a estrutura da produção seja igual às migrações do
-repositório. O backup foi restaurado com dados fictícios; o da produção ainda não existe.
+Limites desta etapa: não prova sinal ruim em celular de verdade, a TV física, nem o volume real de uso.
+O backup foi restaurado com dados fictícios; o da produção ainda não existe.
 
-Na fase 1 só com `20261224`, tudo funciona, mas o escritório **não** consegue registrar tarefas do pátio (a tela avisa). Como isso é um requisito,
-recomenda-se aplicar `20261222` e `20261223` na mesma janela, logo depois de conferir o site.
+Decisão de 21/12/2026: `20261224`, `20261222` e `20261223` entram juntas; `20261221` (TV) fica para depois.
 
 A junção com `main` já foi feita nesta branch: o único conflito era `site/demo/sistema/index.html`, que é gerado.
 
