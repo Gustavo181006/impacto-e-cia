@@ -17,6 +17,9 @@ def sql(q):
     return r.stdout.strip()
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_GET(self):  # servida de verdade: página injetada pelo teste seria "externa" para o Chrome e não alcançaria o banco local
+        if self.path.split('?')[0].split('#')[0] != '/sistema/antiga.html': return super().do_GET()
+        b = ANTIGA.encode(); self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 class T(socketserver.ThreadingTCPServer): daemon_threads = True; request_queue_size = 128
 srv = T(('127.0.0.1', 0), functools.partial(Q, directory=SITE)); threading.Thread(target=srv.serve_forever, daemon=True).start()
 LOCAL = f'http://127.0.0.1:{srv.server_address[1]}'
@@ -29,7 +32,6 @@ with sync_playwright() as pw:
         def rota(r):
             u = r.request.url
             if u == LOCAL + '/config.js': return r.fulfill(body=CONFIG, content_type='text/javascript')
-            if u.startswith(LOCAL + '/sistema/antiga.html'): return r.fulfill(body=ANTIGA, content_type='text/html; charset=utf-8')
             if u.startswith((LOCAL, URL)): return r.continue_()
             if not re.match(r'https://fonts\.(googleapis|gstatic)\.com/', u): FORA.append(u)
             return r.abort()
