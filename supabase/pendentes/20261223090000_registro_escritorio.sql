@@ -43,6 +43,7 @@ drop policy if exists "administrador lê as justificativas" on public.os_tarefa_
 create policy "administrador lê as justificativas" on public.os_tarefa_justificativas for select to authenticated
   using ((select public.meu_papel()) = 'admin');
 revoke all on table public.os_tarefa_justificativas from anon;
+grant select on table public.os_tarefa_justificativas to authenticated; -- explícito: projetos novos podem não conceder por padrão (o RLS limita ao administrador)
 revoke insert, update, delete, truncate on table public.os_tarefa_justificativas from authenticated;
 
 -- registro guardado no celular ficou para trás: alguém (o escritório) mexeu na tarefa depois da hora do registro

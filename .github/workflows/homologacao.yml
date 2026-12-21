@@ -1,0 +1,44 @@
+# Homologação automática: sobe um Supabase completo e VAZIO dentro da máquina do GitHub, testa e apaga tudo no fim.
+# Não usa segredo, não acessa a produção e não publica nada. Só roda quando alguém clica em "Run workflow".
+# O "if: private" impede que rode no repositório público. Ver HOMOLOGACAO.md.
+name: Homologação
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  banco:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSAO_CLI: 2.122.1
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Subir o Supabase isolado
+        run: |
+          mkdir -p "$RUNNER_TEMP/hml" && cp -r supabase "$RUNNER_TEMP/hml/" && cd "$RUNNER_TEMP/hml"
+          npx --yes "supabase@$VERSAO_CLI" init --force
+          sed -i 's/^project_id = .*/project_id = "homologacao"/' supabase/config.toml
+          printf '\n[functions.admin]\nverify_jwt = false\n' >> supabase/config.toml
+          # permissões padrão do esquema public iguais às de um projeto existente
+          echo 'alter default privileges in schema public grant all on tables to anon, authenticated, service_role;' > supabase/migrations/20260101000000_padrao.sql
+          CODIGO=$(openssl rand -hex 16); echo "::add-mask::$CODIGO"
+          echo "CODIGO_INSTALACAO=$CODIGO" | tee supabase/functions/.env >> "$GITHUB_ENV"
+          npx "supabase@$VERSAO_CLI" start --exclude studio,logflare,vector,imgproxy,mailpit,supavisor
+          npx "supabase@$VERSAO_CLI" status -o env > estado.env; . ./estado.env
+          { echo "HML_URL=$API_URL"; echo "HML_CHAVE=${PUBLISHABLE_KEY:-$ANON_KEY}"; echo "HML_DB=$DB_URL"; echo "HML_CONTEINER=supabase_db_homologacao"; } >> "$GITHUB_ENV"
+      - name: Testar o banco
+        run: python3 homologacao/teste_banco.py
+  telas:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { suite: [telas, demo, v2, estabilizacao, registro_escritorio] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python3 demo/gerar_demo.py && python3 testes/teste_${{ matrix.suite }}.py

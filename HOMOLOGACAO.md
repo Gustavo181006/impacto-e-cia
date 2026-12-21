@@ -1,23 +1,40 @@
 # Plano de homologação da 2.0
 
-Situação: **plano, nada executado**. As quatro migrações de `supabase/pendentes/` tiveram só a sintaxe validada
-(pglast). Nenhuma rodou em banco. A demonstração imita as regras em JavaScript, então não comprova o SQL, o RLS,
-nem o comportamento com acessos simultâneos.
+Situação: **preparado, ainda não executado em banco**. As migrações de `supabase/pendentes/` tiveram só a sintaxe validada (pglast).
+A demonstração imita as regras em JavaScript, então não comprova o SQL, o RLS nem os acessos simultâneos.
 
-## 1. Ambiente
-| Opção | Custo | Serve para | Limite |
+## 1. Ambiente (reavaliado em 21/12/2026, sem Docker no Mac)
+| Opção | Peso no Mac | Custo | Situação |
 |---|---|---|---|
-| **A. Supabase local** (CLI + Docker) | R$ 0 | migrações, RLS, funções, concorrência, backup e reversão | exige instalar Docker e a CLI; celular só na mesma rede |
-| **B. Projeto Supabase separado, plano gratuito** | R$ 0 | o mesmo, mais celulares de verdade, internet ruim, tempo real e a função `admin` publicada | até 2 projetos ativos; pausa após cerca de 1 semana sem uso; sem backup automático |
-| C. Plano Pro | a partir de US$ 25/mês | só se quiser backup diário gerenciado ou mais capacidade | **não é necessário para homologar** |
+| **A. GitHub Actions em repositório privado** | nenhum | R$ 0 (cota de US$ 12/mês, cerca de 2.000 min) | **recomendada**; roteiro pronto |
+| B. Projeto Supabase gratuito separado | nenhum | R$ 0 | sem vaga hoje: o limite é de 2 projetos ativos por pessoa, somando todas as organizações, e os 2 estão em uso |
+| C. Runtime nativo da CLI, sem Docker | download de uns 230 MB + CLI de 115 MB; estimativa de 1 a 1,5 GB em disco e 0,5 a 1 GB de RAM | R$ 0 | compatível (Apple Silicon, macOS 14+), mas em *alpha* público |
+| D. Docker | vários GB em disco; a documentação pede 7 GB de RAM para o Docker num dos guias | R$ 0 | descartada |
 
-Recomendação: A primeiro (errar é barato e o banco se recria do zero), depois B com 2 ou 3 celulares. Antes de criar o B,
-conferir se a organização já não tem dois projetos ativos. Não usar *branch* do projeto de produção: é recurso pago e fica
-ligado a ele.
+As estimativas de C em disco e RAM são nossas; a Supabase não publica esses números. Nem B nem uma pausa de projeto devem ser
+feitos sem decisão expressa. Branch do Supabase é recurso pago e fica ligado à produção: não usar.
 
-Isolamento: outro projeto, outra senha de banco, outra chave. `site/config.js` de homologação só numa cópia local fora
-do Git; antes de cada sessão, conferir que o endereço **não** contém o identificador do projeto real. Nunca usar
-`supabase link` no projeto de produção.
+**Por que A.** `.github/workflows/homologacao.yml` sobe, na máquina do GitHub, o Supabase completo e vazio (mesmo Postgres 17), roda
+`homologacao/teste_banco.py` e as cinco suítes de tela, e a máquina é apagada no fim. Não usa segredo nem dado real, é repetível a
+cada mudança e não ocupa vaga no Supabase. Só roda por clique e só em repositório privado.
+
+| O que testar | A | B |
+|---|---|---|
+| Quatro migrações, permissões, atualizações administrativas, V2/V2R, reversão e reaplicação | sim | sim |
+| Acessos simultâneos | sim | sim, com atraso real de rede |
+| Fila offline: regras do banco | sim | sim |
+| Fila offline: celular de verdade perdendo sinal | não | sim |
+| Login da televisão | sim, pela API | sim, na TV de verdade |
+| Aba antiga | gravação no formato antigo no banco + página antiga real no banco simulado | página antiga real no banco real |
+| Backup e restauração | sim (`pg_dump` e `pg_restore`) | parcial: não há backup automático; exige `pg_dump` fora do Mac, por exemplo no GitHub |
+| Tempo real e envio de fotos | não | sim |
+
+Sequência: A primeiro; B depois, só para o que falta (celular, TV, tempo real e fotos), quando houver vaga.
+
+Para ligar A: criar um repositório **privado** vazio e enviar para ele somente esta branch (nunca `main`, para o fluxo de publicação
+do site não rodar lá). O repositório público e a produção não são tocados.
+
+Proteções do roteiro: para se o endereço for o da produção (lido de `site/config.js`) e para se o banco já tiver usuários.
 
 ## 2. Reproduzir o banco sem dados reais
 1. `supabase/migrations/`, na ordem dos nomes (5 arquivos: tabelas, funções, papéis, balde de fotos, tempo real).
@@ -79,14 +96,19 @@ recebe a versão nova pelo tempo real e fica com o número atual; por isso a tra
 | Dado | O que acontecia | Proteção |
 |---|---|---|
 | `V2` e `V2R` (atividades, pendências, planos, cabine, custos) | apagados | `20261224`: o banco mantém a chave omitida |
-| Situação, fornecedor, previsão, responsável e histórico das **peças** | apagados | `20261224`: recolocados na mesma peça |
+| Situação, fornecedor, previsão, responsável e histórico das **peças** | apagados | `20261224`: recolocados na mesma peça, **mesmo renomeada** |
 | Etapa mudada na aba antiga | a 2.0 seguia mostrando a etapa anterior (até carro entregue) | `et()` usa a etapa gravada quando as duas divergem |
 | Resumo de funcionários no documento operacional | perde campos | sem perda: a lista completa fica no `restrito`, que os mantém |
 
 Cada preservação gera `dados_2_0_preservados` na auditoria; enquanto aparecer, ainda há aba antiga em uso.
 
-Limites: peça **renomeada** na aba antiga não é reconhecida e perde os campos extras. OS excluída na aba antiga deixa
-atividades sem OS em `V2` (conferir na homologação que nenhuma tela quebra). O que se faz na aba antiga não atualiza pendências nem planos.
+**Peças renomeadas: risco eliminado.** As seis versões já publicadas de `site/sistema/index.html` foram conferidas: nenhuma renomeia,
+remove ou reordena peças, nem exclui OS; só alteram no lugar ou acrescentam no fim. A posição identifica a peça, e é ela que
+a migração usa agora. Se mesmo assim uma peça ficar sem par, os dados vão para `V2.pecasSemPar` e aparecem em Peças → "Dados de
+peças a conferir". Provado com a página antiga real (commit `b047083`) em 20 gravações alternadas com a nova, no banco simulado.
+
+O que continua valendo: o que se faz na aba antiga não atualiza pendências nem planos. Quando ela muda a chegada de uma peça, a situação
+anterior (ex.: "pedida") sai de propósito, pois a informação mais nova é a chegada; o histórico da peça fica.
 
 Como atualizar, então:
 1. Aplicar `20261224` **antes** de publicar a 2.0. Com a versão antiga no ar ela não muda nada.
@@ -106,14 +128,14 @@ conferir os mesmos totais.
 
 ## 8. Backup e restauração
 Não presumir backup automático: o plano gratuito não oferece. Antes de cada etapa em produção:
-- estrutura e dados com `supabase db dump` (ou `pg_dump`), mais uma cópia legível de `sistema_doc`, `os_tarefas`,
+- estrutura e dados com `pg_dump` (a CLI o executa num contêiner, então não serve no Mac sem Docker), mais uma cópia legível de `sistema_doc`, `os_tarefas`,
   `os_tarefa_eventos`, `usuarios`, `funcoes` e `auditoria`;
 - as fotos do balde `fotos-os` à parte: **não** entram no dump;
 - guardar fora do Supabase e fora do Git (o repositório é público), com a data e a contagem de linhas.
 
 O backup só conta depois de **restaurado** num ambiente vazio. Na homologação, com dados fictícios: apagar tudo, restaurar, entrar com
-os três papéis e comparar contagens e totais; anotar o tempo gasto. A cópia real, se for ensaiada, só com sua autorização,
-no ambiente local, e apagada ao final.
+os três papéis e comparar contagens e totais; anotar o tempo gasto. A cópia real, se for ensaiada, só com sua autorização
+expressa, nunca no GitHub, e apagada ao final.
 
 ## 9. Reversão sem perda
 1. Site: `git revert` do merge em `main`. Com `20261224` aplicada, a versão antiga trabalha sem apagar a 2.0.
@@ -126,8 +148,8 @@ Ensaio: percorrer 2.0 → antiga (com um dia de uso) → 2.0 e comparar tudo.
 ## 10. Etapas e critério de aprovação
 | Etapa | Entrega | Depende de você |
 |---|---|---|
-| 1. Banco local | migrações, permissões, concorrência, reversão | autorizar a instalação das ferramentas |
-| 2. Projeto gratuito | celulares, tempo real, função `admin`, fotos | criar o projeto e digitar as senhas |
+| 1. GitHub Actions privado | migrações, permissões, concorrência, backup, reversão | autorizar o repositório privado e o envio da branch |
+| 2. Projeto gratuito | celulares, TV, tempo real, fotos | haver vaga; criar o projeto e digitar as senhas |
 | 3. Ensaio geral | backup, atualização, aba antiga, reversão, cronometrados | acompanhar e aprovar |
 | 4. Produção | `20261224` → site → impedimentos → registro → painel | autorização expressa para cada passo |
 

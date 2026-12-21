@@ -162,7 +162,7 @@ Resultado: sem dupla alocação; o lanterneiro fica na lanternagem; aviso "Sobre
 administrativos fora do planejamento.
 
 ### Testes (20/12/2026)
-- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` 59/0 · `teste_registro_escritorio.py` 70/0.
+- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` 59/0 · `teste_registro_escritorio.py` 82/0.
 - Em `teste_v2.py`, a conferência de impedimento parcial passou a considerar também pendência ligada a uma atividade
   (o modelo novo) e foi corrigida (comparava um campo inexistente, então um dos lados sempre passava).
 - SQL novo validado com o analisador do PostgreSQL (pglast). **Não executado em banco.**
@@ -189,7 +189,7 @@ Demonstração: seletor de cenário ("Oficina completa" / "Equipe reduzida": lan
 prepara, montador e desmontador, ajudante geral, dois administrativos, polidores parceiros sob agendamento, sem
 segundo pintor, 8h30 por dia). "Restaurar dados" mantém o cenário.
 
-Testes: `teste_registro_escritorio.py` (70 verificações).
+Testes: `teste_registro_escritorio.py` (82 verificações).
 
 ### O que depende de banco de homologação (não testado de verdade)
 - A migração `20261222090000_impedimentos_patio.sql` rodando num PostgreSQL/Supabase real (sintaxe validada, execução não).

@@ -5,40 +5,71 @@
 -- e para uma ABA ANTIGA aberta durante a atualização (ela recebe a versão nova em tempo real e salva sem V2).
 -- Solução no servidor: se o documento recebido não traz V2/V2R e o gravado traz, mantém o gravado e registra na auditoria.
 -- Para apagar V2 de propósito, o cliente precisa enviar a chave (por exemplo, V2 vazio), nunca omiti-la.
--- As peças de cada OS também têm campos da 2.0 (situ, forn, prev, resp, obs, pid, hist) que a versão anterior deixa de fora:
--- quando quem salva é a versão anterior, eles são recolocados na mesma peça (mesma OS, código, nome e ordem de repetição).
--- Se ela mudou a chegada da peça, a situação guardada fica de fora (a 2.0 volta a deduzi-la pela chegada).
+-- As peças de cada OS também têm campos da 2.0 (situ, forn, prev, resp, obs, pid, hist) que a versão anterior deixa de fora.
+-- Nenhuma versão publicada renomeia, remove ou reordena peças: só altera no lugar ou acrescenta no fim. Por isso a peça é
+-- reconhecida pela POSIÇÃO, mesmo com nome ou código diferentes. Se a lista vier deslocada (não deveria), vale código + nome.
+-- O que ainda assim não encontrar par NÃO é descartado: vai para V2.pecasSemPar, e a tela de peças mostra ao administrador.
+-- Se a versão anterior mudou a chegada, a situação guardada fica de fora (a 2.0 volta a deduzi-la pela chegada).
 -- Aplicar ANTES de publicar a 2.0. Reversão: 20261224090000_preservar_v2_reverter.sql
 
 create or replace function privado.manter_campos_pecas(p_novas jsonb, p_guardadas jsonb) returns jsonb
-language sql immutable security definer set search_path = '' as $$
-  with n as (
-    select e as os, i from jsonb_array_elements(privado.arr(p_novas)) with ordinality x(e, i)
-  ), g as (
-    select distinct on (e ->> 'id') e ->> 'id' as id, e -> 'pecas' as pecas
-    from jsonb_array_elements(privado.arr(p_guardadas)) e where jsonb_typeof(e) = 'object' order by e ->> 'id'
-  )
-  select coalesce(jsonb_agg(case when jsonb_typeof(n.os -> 'pecas') = 'array' and jsonb_typeof(g.pecas) = 'array' then
-    jsonb_set(n.os, '{pecas}', coalesce((
-      select jsonb_agg(coalesce(b.extra, '{}'::jsonb) || a.p order by a.i)
-      from (select p, i, row_number() over (partition by p ->> 'cod', p ->> 'nome' order by i) as rep
-            from jsonb_array_elements(n.os -> 'pecas') with ordinality y(p, i)) a
-      left join lateral (
-        select (select jsonb_object_agg(k, v) from jsonb_each(c.p) kv(k, v)
-                where k in ('situ', 'forn', 'prev', 'resp', 'obs', 'pid', 'hist')
-                  and not (k = 'situ' and c.p -> 'chegou' is distinct from a.p -> 'chegou')) as extra
-        from (select p, row_number() over (partition by p ->> 'cod', p ->> 'nome' order by i) as rep
-              from jsonb_array_elements(g.pecas) with ordinality z(p, i) where jsonb_typeof(p) = 'object') c
-        where c.p ->> 'cod' is not distinct from a.p ->> 'cod' and c.p ->> 'nome' is not distinct from a.p ->> 'nome' and c.rep = a.rep
-      ) b on true), '[]'::jsonb))
-    else n.os end order by n.i), '[]'::jsonb)
-  from n left join g on g.id = n.os ->> 'id'
-$$;
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  c_campos constant text[] := array['situ', 'forn', 'prev', 'resp', 'obs', 'pid', 'hist'];
+  r record; v_novas jsonb; v_velhas jsonb; n1 int; n2 int; v_pos boolean; i int; j int; v_par int; v_usadas int[]; v_extra jsonb;
+  v_pecas jsonb; v_os jsonb[] := '{}'; v_sobras jsonb := '[]'::jsonb;
+begin
+  for r in
+    select n.e as os, g.e as antiga
+    from jsonb_array_elements(privado.arr(p_novas)) with ordinality n(e, ord)
+    left join (select distinct on (x ->> 'id') x as e from jsonb_array_elements(privado.arr(p_guardadas)) x
+               where jsonb_typeof(x) = 'object' order by x ->> 'id') g on g.e ->> 'id' = n.e ->> 'id'
+    order by n.ord
+  loop
+    v_novas := privado.arr(r.os -> 'pecas'); v_velhas := privado.arr(r.antiga -> 'pecas');
+    n1 := jsonb_array_length(v_novas); n2 := jsonb_array_length(v_velhas);
+    if n2 = 0 then v_os := array_append(v_os, r.os); continue; end if;
+    -- lista na mesma ordem? (nome diferente numa posição só é deslocamento se esse nome já existia na lista guardada)
+    v_pos := n1 >= n2 and not exists (
+      select 1 from generate_series(0, n2 - 1) k
+      where (v_novas -> k -> 'cod', v_novas -> k -> 'nome') is distinct from (v_velhas -> k -> 'cod', v_velhas -> k -> 'nome')
+        and exists (select 1 from jsonb_array_elements(v_velhas) y
+          where (y -> 'cod', y -> 'nome') is not distinct from (v_novas -> k -> 'cod', v_novas -> k -> 'nome')));
+    v_usadas := '{}'; v_pecas := '[]'::jsonb;
+    for i in 0 .. n1 - 1 loop
+      v_par := null;
+      if v_pos then
+        if i < n2 then v_par := i; end if;
+      else
+        for j in 0 .. n2 - 1 loop
+          if not (j = any (v_usadas)) and (v_velhas -> j -> 'cod', v_velhas -> j -> 'nome') is not distinct from (v_novas -> i -> 'cod', v_novas -> i -> 'nome') then
+            v_par := j; exit;
+          end if;
+        end loop;
+      end if;
+      v_extra := null;
+      if v_par is not null then
+        v_usadas := array_append(v_usadas, v_par);
+        select jsonb_object_agg(kv.key, kv.value) into v_extra from jsonb_each(v_velhas -> v_par) kv
+          where kv.key = any (c_campos)
+            and not (kv.key = 'situ' and (v_velhas -> v_par -> 'chegou') is distinct from (v_novas -> i -> 'chegou'));
+      end if;
+      v_pecas := v_pecas || jsonb_build_array(coalesce(v_extra, '{}'::jsonb) || (v_novas -> i));
+    end loop;
+    for j in 0 .. n2 - 1 loop
+      if not (j = any (v_usadas)) and (v_velhas -> j) ?| c_campos then
+        v_sobras := v_sobras || jsonb_build_array(jsonb_build_object('os', r.os -> 'id', 'peca', v_velhas -> j, 'em', to_jsonb(now())));
+      end if;
+    end loop;
+    v_os := array_append(v_os, jsonb_set(r.os, '{pecas}', v_pecas));
+  end loop;
+  return jsonb_build_object('os', to_jsonb(v_os), 'sobras', v_sobras);
+end $$;
 revoke all on function privado.manter_campos_pecas(jsonb, jsonb) from public;
 
 create or replace function public.salvar_sistema(p_versao integer, p_operacional jsonb, p_restrito jsonb)
 returns integer language plpgsql security definer set search_path = '' as $$
-declare atual integer; nova integer; guardado_op jsonb; guardado_rs jsonb; preservou text := '';
+declare atual integer; nova integer; guardado_op jsonb; guardado_rs jsonb; preservou text := ''; mescla jsonb;
 begin
   if public.meu_papel() is distinct from 'admin' then
     raise exception 'Somente o administrador pode alterar os dados.' using errcode = '42501';
@@ -56,7 +87,12 @@ begin
   if not (p_operacional ? 'V2') and coalesce(guardado_op ? 'V2', false) then
     p_operacional := p_operacional || jsonb_build_object('V2', guardado_op -> 'V2'); preservou := preservou || ' V2';
     if jsonb_typeof(p_operacional -> 'OS') = 'array' then
-      p_operacional := jsonb_set(p_operacional, '{OS}', privado.manter_campos_pecas(p_operacional -> 'OS', guardado_op -> 'OS'));
+      mescla := privado.manter_campos_pecas(p_operacional -> 'OS', guardado_op -> 'OS');
+      p_operacional := jsonb_set(p_operacional, '{OS}', mescla -> 'os');
+      if jsonb_array_length(mescla -> 'sobras') > 0 and jsonb_typeof(p_operacional -> 'V2') = 'object' then
+        p_operacional := jsonb_set(p_operacional, '{V2,pecasSemPar}', privado.arr(p_operacional -> 'V2' -> 'pecasSemPar') || (mescla -> 'sobras'));
+        preservou := preservou || ' pecasSemPar';
+      end if;
     end if;
   end if;
   if not (p_restrito ? 'V2R') and coalesce(guardado_rs ? 'V2R', false) then

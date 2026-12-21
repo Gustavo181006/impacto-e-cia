@@ -48,21 +48,22 @@
   function novoToken(uid) { var t = 'demo.' + uid + '.' + Math.random().toString(36).slice(2); DB.sessoes[t] = uid; return t; }
 
   /* cópia técnica das OS para o pátio (mesma lista fechada de campos de privado.sincronizar_os_patio) */
-  // cliente antigo deixa de fora os campos da 2.0 dentro das peças: recoloca na mesma peça (código, nome e ordem de repetição)
+  // cliente antigo deixa de fora os campos da 2.0 dentro das peças: recoloca pela posição (ele nunca remove nem reordena);
+  // lista deslocada: por código + nome; o que não tiver par é devolvido para ficar em V2.pecasSemPar (nada é descartado)
   function manterCamposPecas(novas, guardadas) {
-    function rep() { var n = {}; return function (p) { var k = JSON.stringify([p.cod, p.nome]); n[k] = (n[k] || 0) + 1; return k + n[k]; }; }
+    var C = ['situ', 'forn', 'prev', 'resp', 'obs', 'pid', 'hist'], sobras = [];
+    function ch(p) { return JSON.stringify([p && p.cod, p && p.nome]); }
     (novas || []).forEach(function (o) {
-      var g = (guardadas || []).find(function (x) { return x.id === o.id; }); if (!g) return;
-      var m = {}, r1 = rep(), r2 = rep();
-      (g.pecas || []).forEach(function (p) { m[r1(p)] = p; });
-      (o.pecas || []).forEach(function (p) {
-        var a = m[r2(p)]; if (!a) return;
-        ['situ', 'forn', 'prev', 'resp', 'obs', 'pid', 'hist'].forEach(function (k) {
-          if (k === 'situ' && a.chegou !== p.chegou) return;
-          if (a[k] !== undefined && p[k] === undefined) p[k] = copia(a[k]);
-        });
+      var g = (guardadas || []).find(function (x) { return x.id === o.id; }), V = (g && g.pecas) || [], N = o.pecas || []; if (!V.length) return;
+      var pos = N.length >= V.length && !V.some(function (v, k) { return ch(N[k]) !== ch(v) && V.some(function (y) { return ch(y) === ch(N[k]); }); }), us = {};
+      N.forEach(function (p, i) {
+        var j = pos ? (i < V.length ? i : -1) : V.findIndex(function (v, k) { return !us[k] && ch(v) === ch(p); }); if (j < 0) return;
+        us[j] = 1;
+        C.forEach(function (k) { if (k === 'situ' && V[j].chegou !== p.chegou) return; if (V[j][k] !== undefined && p[k] === undefined) p[k] = copia(V[j][k]); });
       });
+      V.forEach(function (v, k) { if (!us[k] && C.some(function (c) { return v[c] !== undefined; })) sobras.push({ os: o.id, peca: copia(v), em: agora() }); });
     });
+    return sobras;
   }
   function sincronizarPatio(op) {
     DB.os_patio = (op.OS || []).filter(function (o) { return o && /^\d{1,9}$/.test(String(o.id)); }).map(function (o) {
@@ -222,7 +223,7 @@
       if (a.p_versao !== DB.versao) throw Erro('Os dados foram alterados em outro aparelho. Recarregue para ver a versão mais recente.', 'P0409', 409);
       // como em supabase/pendentes/20261224090000_preservar_v2.sql: cliente antigo (sem V2/V2R) não apaga os dados da 2.0
       var op = copia(a.p_operacional), rs = copia(a.p_restrito), pres = [];
-      if (!('V2' in op) && DB.docs.operacional && 'V2' in DB.docs.operacional) { op.V2 = copia(DB.docs.operacional.V2); pres.push('V2'); manterCamposPecas(op.OS, DB.docs.operacional.OS); }
+      if (!('V2' in op) && DB.docs.operacional && 'V2' in DB.docs.operacional) { op.V2 = copia(DB.docs.operacional.V2); pres.push('V2'); var sob = manterCamposPecas(op.OS, DB.docs.operacional.OS); if (sob.length) { op.V2.pecasSemPar = (op.V2.pecasSemPar || []).concat(sob); pres.push('pecasSemPar'); } }
       if (!('V2R' in rs) && DB.docs.restrito && 'V2R' in DB.docs.restrito) { rs.V2R = copia(DB.docs.restrito.V2R); pres.push('V2R'); }
       DB.docs.operacional = op; DB.docs.restrito = rs; DB.versao++;
       sincronizarPatio(DB.docs.operacional); auditar(uid, 'admin', 'sistema_salvo', 'versao:' + DB.versao);

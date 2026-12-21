@@ -234,3 +234,4 @@ with sync_playwright() as pw:
 
 print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')
 for f in FALHAS: print(' - ', f)
+raise SystemExit(1 if FALHAS else 0)

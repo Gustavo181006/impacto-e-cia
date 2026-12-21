@@ -5,7 +5,7 @@
 - Fila offline: um registro antigo do celular não sobrescreve uma atualização mais recente do escritório.
 - Sincronização com o pátio e o painel da TV; cenário de equipe reduzida; três perfis; dados isolados.
 Rode:  python3 demo/gerar_demo.py && python3 testes/teste_registro_escritorio.py"""
-import functools, http.server, json, os, re, socketserver, tempfile, threading
+import functools, http.server, importlib.util, json, os, re, socketserver, subprocess, tempfile, threading
 from playwright.sync_api import sync_playwright
 
 SITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'site')
@@ -243,10 +243,54 @@ with sync_playwright() as pw:
         return gravar(d)}).then(ler).then(function(d){return d.operacional.OS.find(function(o){return o.id===id}).pecas})})()""")
     checar([p['nome'] for p in r] == ['Nova', 'Igual', 'Igual', 'Chega'] and 'pid' not in r[0], 'peças: inclusão e remoção feitas na versão anterior são respeitadas')
     checar([(p.get('situ'), p.get('forn'), p.get('pid')) for p in r[1:3]] == [('pedida', 'Fornecedor A', 'a'), ('cancelada', 'Fornecedor B', 'b')], 'peças: situação e fornecedor voltam para a peça certa, mesmo com nomes repetidos')
+    sobra = J("(DEMO.banco().docs.operacional.V2.pecasSemPar||[]).map(function(x){return [x.os,x.peca.nome,x.peca.pid]})")
+    checar(len(sobra) == 1 and sobra[0][1:] == ['Removida', 'd'], 'peças: dados de peça que sumiu da lista ficam guardados para conferência, não são descartados')
     checar(r[3]['chegou'] and 'situ' not in r[3] and r[3].get('obs') == 'nota', 'peças: chegada marcada na versão anterior vence a situação antiga')
     checar(J("[et({etapa:2,etapaX:11}),et({etapa:8,etapaX:12}),et({etapa:5,etapaX:5}),et({etapa:3})]") == [11, 12, 5, 3], 'etapas da 2.0 continuam valendo quando correspondem à etapa gravada')
     checar(J("[et({etapa:10,etapaX:11}),et({etapa:6,etapaX:5})]") == [10, 6], 'etapa mudada pela versão anterior (ex.: entregue) prevalece sobre a etapa antiga da 2.0')
     sair()
+
+    print('== 12. Página antiga DE VERDADE (publicada antes da 2.0) aberta junto com a nova ==')
+    COMMIT_ANTIGO = 'b0470838f13ff2cae461b2f4d361375b1a3d2e78'
+    antigo = subprocess.run(['git', '-C', os.path.join(SITE, '..'), 'show', COMMIT_ANTIGO + ':site/sistema/index.html'], capture_output=True, text=True, encoding='utf-8')
+    if antigo.returncode: checar(False, 'versão antiga não encontrada no histórico do Git (clone raso?)')
+    else:
+        spec = importlib.util.spec_from_file_location('gerar_demo', os.path.join(SITE, '..', 'demo', 'gerar_demo.py')); gd = importlib.util.module_from_spec(spec); spec.loader.exec_module(gd)
+        html = antigo.stdout
+        for velho, novo, n in gd.TROCAS: html = html.replace(velho, novo)
+        checar('v2-nucleo' not in html and not any(p in html for p in gd.PROIBIDO), 'página antiga ligada só ao banco simulado, sem nenhum módulo da 2.0')
+        entrar('demo.admin')
+        os_id = J("(function(){var o=OS.filter(function(o){return o.etapa<9})[0];return o.id})()")
+        A(f"""(function(){{var o=getOS({os_id}),b={{cod:'—',qtd:1,custo:0,origem:'Seguradora',chegou:false,chegouEm:null}};
+          o.pecas=[1,2,3].map(function(i){{return Object.assign({{nome:i<3?'Farol':'Grade',situ:'pedida',forn:'Fornecedor '+i,prev:new Date(),resp:'Resp '+i,obs:'obs '+i,pid:'p'+i,hist:[{{dt:new Date(),txt:'h'+i}}]}},b)}});
+          persistir();return garantirSalvo()}})()""")
+        v2_antes = J("DEMO.banco().docs.operacional.V2"); v2r_antes = J("DEMO.banco().docs.restrito.V2R")
+        velha = ctx.new_page(); velha.on('pageerror', lambda e: erros.append('antiga: ' + str(e))); velha.on('dialog', lambda d: d.accept())
+        velha.route('**/demo/sistema/antiga.html', lambda r: r.fulfill(body=html, content_type='text/html; charset=utf-8'))
+        velha.goto(LOCAL + '/demo/sistema/antiga.html'); velha.wait_for_selector('#nav a', timeout=10000)
+        checar(velha.evaluate("typeof V2") == 'undefined' and velha.evaluate(f"getOS({os_id}).pecas.length") == 3, 'aba antiga aberta e lendo os mesmos dados')
+        for volta in range(10):  # salvam alternadamente; cada uma recebe a versão da outra
+            velha.evaluate("carregar()")
+            velha.evaluate(f"(function(){{var o=getOS({os_id});o.obs='antiga {volta}';if({volta}===3){{marcarChegada({os_id},1,true);mudarFornec({os_id},2,'Cliente')}}if({volta}===5)o.pecas[0].nome='Farol RENOMEADO';if({volta}===7)o.pecas.push({{cod:'—',nome:'Nova da antiga',qtd:1,custo:0,origem:'Cliente',chegou:false,chegouEm:null}});persistir();return garantirSalvo()}})()")
+            A("carregar()"); A(f"(function(){{getOS({os_id}).cor='nova {volta}';persistir();return garantirSalvo()}})()")
+        A("carregar()"); o = J(f"getOS({os_id})"); pc = o['pecas']
+        checar(o['obs'] == 'antiga 9' and o['cor'] == 'nova 9', '20 gravações alternadas: as alterações das duas abas ficam')
+        checar([p['nome'] for p in pc] == ['Farol RENOMEADO', 'Farol', 'Grade', 'Nova da antiga'], 'peças: renomeada, repetida e acrescentada na aba antiga')
+        checar(all(pc[i][k] == v for i in range(3) for k, v in {'forn': f'Fornecedor {i+1}', 'resp': f'Resp {i+1}', 'obs': f'obs {i+1}', 'pid': f'p{i+1}'}.items()) and all(pc[i]['hist'][0]['txt'] == f'h{i+1}' and pc[i].get('prev') for i in range(3)), 'peça RENOMEADA na aba antiga mantém fornecedor, previsão, responsável, observação e histórico')
+        checar(pc[0]['situ'] == 'pedida' and pc[1]['chegou'] and 'situ' not in pc[1] and pc[2]['origem'] == 'Cliente' and 'pid' not in pc[3], 'chegada e fornecimento mudados na aba antiga valem; peça nova não herda dados')
+        checar(J("DEMO.banco().docs.operacional.V2") == v2_antes and J("DEMO.banco().docs.restrito.V2R") == v2r_antes, 'V2 e V2R idênticos, campo a campo, depois das 20 gravações')
+        velha.evaluate("carregar()"); velha.evaluate(f"(function(){{moverEtapa({os_id},6);return garantirSalvo()}})()") if velha.evaluate("typeof moverEtapa") == 'function' else velha.evaluate(f"(function(){{getOS({os_id}).etapa=6;persistir();return garantirSalvo()}})()")
+        A("carregar()"); checar(J(f"et(getOS({os_id}))") == 6, 'etapa mudada na aba antiga aparece na nova')
+        # aba antiga desatualizada (não recebeu a última versão) é recusada pelo banco
+        A(f"(function(){{getOS({os_id}).cor='mais nova';persistir();return garantirSalvo()}})()")
+        velha.evaluate(f"(function(){{getOS({os_id}).cor='velha demais';persistir();return garantirSalvo()}})()"); velha.wait_for_timeout(300)
+        A("carregar()"); checar(J(f"getOS({os_id}).cor") == 'mais nova', 'aba antiga desatualizada não sobrescreve (P0409)')
+        velha.close()
+        # tela de conferência das sobras
+        A("(function(){V2.pecasSemPar=[{os:%d,peca:{nome:'Peça <b>x</b>',forn:'Forn Z',situ:'pedida'},em:new Date()}];page='pecas';render()})()" % os_id); pg.wait_for_timeout(200)
+        checar('Dados de peças a conferir' in pg.inner_text('#view') and 'Peça <b>x</b>' in pg.inner_text('#view') and 'Forn Z' in pg.inner_text('#view'), 'tela de peças mostra os dados guardados ao administrador')
+        A("dispensarPecaSemPar(0)"); checar(J("V2.pecasSemPar.length") == 0 and 'Dados de peças a conferir' not in pg.inner_text('#view'), 'depois de conferir, o administrador dispensa')
+        sair()
 
     print('== 11. Módulo que não carrega ==')
     for mod in ('nucleo', 'producao', 'planejamento', 'gestao', 'painel'):
@@ -267,3 +311,4 @@ with sync_playwright() as pw:
 
 print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')
 for f in FALHAS: print(' - ', f)
+raise SystemExit(1 if FALHAS else 0)

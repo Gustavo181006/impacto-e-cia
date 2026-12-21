@@ -1,5 +1,5 @@
 -- Reverte 20261221090000_painel_oficina.sql.
--- Antes: em Usuários e acesso, desative ou exclua os logins com papel "Painel". Se ainda existir algum,
+-- Antes: em Usuários e acesso, mude o papel dos logins "Painel" para Pátio e desative-os (só desativar não basta). Se ainda existir algum,
 -- este script para com erro e não muda nada.
 begin;
 do $$ begin

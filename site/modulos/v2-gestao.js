@@ -252,6 +252,9 @@ N.registrarPagina('pecas', 'Acompanhamento de peças', 1, function () {
   var cont = {}; l.forEach(function (x) { cont[x.s] = (cont[x.s] || 0) + 1; });
   h += '<div class="filters"><div class="seg"><button class="' + (pcF ? '' : 'on') + '" onclick="pcFiltro(\'\')">Todas (' + l.length + ')</button>' + PSITU.filter(function (s) { return cont[s[0]]; }).map(function (s) { return '<button class="' + (pcF === s[0] ? 'on' : '') + '" onclick="pcFiltro(\'' + s[0] + '\')">' + s[1] + ' (' + cont[s[0]] + ')</button>'; }).join('') + '</div></div>';
   if (ret.length) h += '<div class="card"><h2>Disponível para retirada <span class="b warn">' + ret.length + '</span></h2>' + Object.keys(porForn).map(function (k) { return '<h3>' + esc(k) + '</h3>' + porForn[k].map(function (x) { return '<div class="al go"><span>' + esc(x.p.nome) + ' · ' + N.rotuloOS(x.o) + '</span><button class="btn sm ok" onclick="mudarPeca(' + x.o.id + ',' + x.i + ',\'recebida\')">Retirada / recebida</button></div>'; }).join(''); }).join('') + '</div>';
+  var sp = V2.pecasSemPar || [];
+  if (sp.length) h += '<div class="card"><h2>Dados de peças a conferir <span class="b warn">' + sp.length + '</span></h2><p class="sm mu">Uma versão antiga do sistema salvou a OS sem estas peças. Os dados foram guardados aqui; confira na OS e depois dispense.</p>' +
+    sp.map(function (x, i) { var p = x.peca || {}; return '<div class="al warn"><span><b>' + esc(p.nome || '—') + '</b> · OS ' + esc(x.os) + (p.situ ? ' · ' + esc(nomeSitu(p.situ)) : '') + (p.forn ? ' · ' + esc(p.forn) : '') + (p.prev ? ' · previsão ' + fd(dt(p.prev)) : '') + (p.obs ? ' · ' + esc(p.obs) : '') + '</span><button class="btn sm" onclick="dispensarPecaSemPar(' + i + ')">Já conferi</button></div>'; }).join('') + '</div>';
   var vis = l.filter(function (x) { return !pcF || x.s === pcF; });
   h += '<div class="card mt"><div class="tw"><table><thead><tr><th>Peça</th><th>Veículo</th><th>Origem</th><th>Fornecedor</th><th>Previsão</th><th>Situação</th><th></th></tr></thead><tbody>' +
     (vis.length ? vis.map(function (x) { var venc = x.p.prev && dt(x.p.prev) < HOJE && CHEGOU.indexOf(x.s) < 0 && ['cancelada', 'devolvida'].indexOf(x.s) < 0;
@@ -259,6 +262,12 @@ N.registrarPagina('pecas', 'Acompanhamento de peças', 1, function () {
         '<td><select class="inp sm" aria-label="Situação da peça" onchange="mudarPeca(' + x.o.id + ',' + x.i + ',this.value)">' + PSITU.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === x.s ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></td><td><button class="btn sm" onclick="dlgPecaAcomp(' + x.o.id + ',' + x.i + ')">Detalhes</button></td></tr>'; }).join('') : '<tr><td colspan="7">' + N.vazio('Nenhuma peça nesta situação.') + '</td></tr>') + '</tbody></table></div></div>';
   return h + N.nota('Peças são cadastradas na ficha da OS (ou na importação do orçamento). Custos continuam no Estoque/Financeiro, sem duplicar aqui.');
 });
+window.dispensarPecaSemPar = function (i) {
+  var x = (V2.pecasSemPar || [])[i]; if (!x || !confirm('Dispensar os dados guardados de “' + ((x.peca || {}).nome || 'peça') + '”?')) return;
+  var o = getOS(x.os); if (o) o.hist.push({ dt: new Date(), quem: quem(), txt: 'Dados guardados da peça ' + ((x.peca || {}).nome || '') + ' conferidos e dispensados' });
+  V2.pecasSemPar.splice(i, 1); refresh();
+};
+N.soAdmin(['dispensarPecaSemPar']);
 window.pcFiltro = function (k) { pcF = k; render(); };
 window.mudarPeca = function (osId, i, s) {
   var o = getOS(osId), p = o.pecas[i], antes = situPeca(p); if (antes === s) return;
