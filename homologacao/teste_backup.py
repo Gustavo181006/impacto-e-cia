@@ -23,7 +23,7 @@ def http(metodo, cam, corpo=None, chave=CHAVE, **cab):
 def tabelas(): return sql("select n.nspname || '.' || c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public','privado') order by 1").split() + ['auth.users', 'auth.identities']
 def digital(): return {t: sql(f"select count(*) || ' ' || coalesce(md5(string_agg(to_jsonb(x)::text, '|' order by to_jsonb(x)::text)), '-') from {t} x") for t in tabelas()}
 def fotos(): return sorted(sql("select name from storage.objects where bucket_id = 'fotos-os'").split('\n')) if sql("select count(*) from storage.objects where bucket_id = 'fotos-os'") != '0' else []
-def baixar(n): return http('GET', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)[1]
+def baixar(n): return http('GET', '/storage/v1/object/fotos-os/' + urllib.request.quote(n), chave=SECRETA)[1]
 def apagar_fotos():
     if fotos():
         r = http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': fotos()}, chave=SECRETA)
