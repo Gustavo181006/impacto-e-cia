@@ -1,0 +1,123 @@
+"""Telas DE VERDADE (2.0 e a versão antiga publicada) contra o Supabase isolado. Roda depois de teste_banco.py.
+Precisa de HML_URL, HML_CHAVE, HML_DB, HML_SENHAS e do Playwright. Dados: o cenário fictício da demonstração."""
+import base64, functools, http.server, json, os, re, socketserver, subprocess, sys, threading, time
+from playwright.sync_api import sync_playwright
+RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); SITE = os.path.join(RAIZ, 'site')
+URL, CHAVE, DB = (os.environ[k] for k in ('HML_URL', 'HML_CHAVE', 'HML_DB'))
+PROD = re.search(r'https://([a-z0-9]+)\.supabase\.co', open(os.path.join(SITE, 'config.js'), encoding='utf-8').read()).group(1)
+if PROD in URL or PROD in DB: sys.exit('PARADO: este endereço é o da PRODUÇÃO.')
+SENHAS = json.load(open(os.environ['HML_SENHAS']))
+ANTIGA = subprocess.run(['git', '-C', RAIZ, 'show', 'b0470838f13ff2cae461b2f4d361375b1a3d2e78:site/sistema/index.html'], capture_output=True, text=True, encoding='utf-8', check=True).stdout
+FALHAS, OKS, FORA, ERROS = [], [], [], []
+def checar(c, nome, det=''):
+    (OKS if c else FALHAS).append(nome); print(('  OK  ' if c else '  FALHOU ') + nome + ('' if c or det == '' else f' → {str(det)[:600]}'), flush=True)
+def sql(q):
+    r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-qAt'], input=q, capture_output=True, text=True)
+    if r.returncode: raise RuntimeError(r.stderr[-500:])
+    return r.stdout.strip()
+class Q(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+class T(socketserver.ThreadingTCPServer): daemon_threads = True; request_queue_size = 128
+srv = T(('127.0.0.1', 0), functools.partial(Q, directory=SITE)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+LOCAL = f'http://127.0.0.1:{srv.server_address[1]}'
+CONFIG = f"window.CONFIG={{url:{json.dumps(URL)},chave:{json.dumps(CHAVE)},dominio:'impacto-e-cia.example.com'}};"
+
+with sync_playwright() as pw:
+    nav = pw.chromium.launch(args=['--no-sandbox'])
+    def contexto(w=1366, h=768):
+        c = nav.new_context(viewport={'width': w, 'height': h}, locale='pt-BR', timezone_id='America/Sao_Paulo')
+        def rota(r):
+            u = r.request.url
+            if u == LOCAL + '/config.js': return r.fulfill(body=CONFIG, content_type='text/javascript')
+            if u.startswith(LOCAL + '/sistema/antiga.html'): return r.fulfill(body=ANTIGA, content_type='text/html; charset=utf-8')
+            if u.startswith((LOCAL, URL)): return r.continue_()
+            if not re.match(r'https://fonts\.(googleapis|gstatic)\.com/', u): FORA.append(u)
+            return r.abort()
+        c.route('**/*', rota); return c
+    def pagina(c, nome):
+        p = c.new_page(); p.on('pageerror', lambda e: ERROS.append(f'{nome}: {e}')); p.on('dialog', lambda d: d.accept()); return p
+    def entrar(p, u, sel='#nav a', url='/sistema/'):
+        p.goto(LOCAL + url); p.wait_for_selector('#lg_u'); p.fill('#lg_u', u); p.fill('#lg_s', SENHAS[u]); p.click('#lg_b'); p.wait_for_selector(sel, timeout=20000); p.wait_for_timeout(500)
+    def J(p, js): return json.loads(p.evaluate('JSON.stringify(' + js + ')'))
+    def ate(p, js, seg=10):
+        ini = time.time()
+        while time.time() - ini < seg:
+            if p.evaluate('!!(' + js + ')'): return round(time.time() - ini, 1)
+            p.wait_for_timeout(150)
+        return None
+
+    print('== 1. Dados no formato antigo abertos na 2.0 ==')
+    c0 = nav.new_context(); p0 = c0.new_page(); p0.goto(LOCAL + '/demo/'); p0.goto(LOCAL + '/demo/sistema/'); p0.wait_for_selector('#lg_u')
+    docs = json.loads(p0.evaluate("JSON.stringify(DEMO.banco().docs)")); c0.close()
+    op, rs = docs['operacional'], docs['restrito']; V2, V2R = op.pop('V2'), rs.pop('V2R', {})
+    for a in V2.get('ativ', []): a.pop('tarefa', None)
+    novos = {}
+    for o in op['OS']:
+        novos[o['id']] = [{k: p[k] for k in ('situ', 'forn', 'prev', 'resp', 'obs', 'pid', 'hist') if k in p} for p in o.get('pecas', [])]
+        for k in ('etapaX', 'bloq', 'preImpl', 'log'): o.pop(k, None)
+        o['pecas'] = [{k: p[k] for k in ('cod', 'nome', 'qtd', 'origem', 'orc', 'chegou', 'chegouEm') if k in p} for p in o.get('pecas', [])]
+    sql("delete from public.os_tarefas;" + ''.join(f"update public.sistema_doc set valor = $dado${json.dumps(d)}$dado$::jsonb, versao = 100 where chave = '{k}';" for k, d in (('operacional', op), ('restrito', rs))))
+    cobrado = round(sum(x.get('cobrado', 0) for x in rs['osFin'].values()), 2)
+    ca = contexto(); adm = pagina(ca, 'admin 2.0'); entrar(adm, 'chefe.ficticio')
+    tot = J(adm, "{os:OS.length,cob:OS.reduce(function(s,o){return s+o.cobrado},0),fin:FIN.length,est:ESTOQUE.length,func:FUNC.length,rec:RECIBOS.length}")
+    checar(tot['os'] == len(op['OS']) and round(tot['cob'], 2) == cobrado and tot['fin'] == len(rs['FIN']) and tot['est'] == len(op['ESTOQUE']) and tot['func'] == len(rs['FUNC']) and tot['rec'] == len(rs['RECIBOS']), 'OS, valores, financeiro, estoque, equipe e recibos com os mesmos totais', tot)
+    pags = J(adm, "menu().map(function(m){return m[0]})")
+    for g in pags: adm.evaluate(f"(function(){{page={json.dumps(g)};render()}})()")
+    checar(not ERROS, f'as {len(pags)} telas do administrador abrem com dados antigos, sem erro', ERROS[:4])
+    adm.wait_for_timeout(800); checar(sql("select max(versao) from public.sistema_doc") == '100', 'só abrir e navegar não grava nada')
+    adm.evaluate(f"(function(){{Object.assign(V2,{json.dumps(V2)});Object.assign(V2R,{json.dumps(V2R)});var n={json.dumps(novos)};OS.forEach(function(o){{(n[o.id]||[]).forEach(function(x,i){{Object.assign(o.pecas[i],x)}})}});var r=reviver({{V2:V2}});V2=r.V2;persistir();return garantirSalvo()}})()")
+    checar(int(sql("select jsonb_array_length(valor->'V2'->'ativ') from public.sistema_doc where chave='operacional'")) == len(V2['ativ']), 'a 2.0 grava as atividades no banco real')
+    ERROS.clear()
+    for g in J(adm, "menu().map(function(m){return m[0]})"): adm.evaluate(f"(function(){{page={json.dumps(g)};render()}})()")
+    checar(not ERROS, 'todas as telas abrem com os dados da 2.0, sem erro', ERROS[:4])
+
+    print('== 2. Celular do pátio, tempo real e fila offline ==')
+    os_ = J(adm, "OS.find(function(o){return et(o)>=2&&et(o)<=8&&!(o.bloq&&(o.bloq.total||(o.bloq.tarefas||[]).length))}).id")
+    adm.evaluate(f"(function(){{V2.pend=V2.pend.filter(function(p){{return p.os!=={os_}}});persistir();return garantirSalvo()}})()")
+    ids = adm.evaluate(f"""(function(){{var u=TAR.equipe.find(function(x){{return /Lanterneiro/.test(x.nome)}});var f=u.funcoes[0];
+      return ['Conflito','Sem conflito','Foto'].reduce(function(a,d){{return a.then(function(l){{return rpc('criar_tarefa',{{p_os:{os_},p_descricao:d,p_funcao:f,p_responsavel:u.id}}).then(function(i){{return l.concat(i)}})}})}},Promise.resolve([]))}})()""")
+    cp = contexto(390, 800); pat = pagina(cp, 'pátio'); entrar(pat, 'lanterneiro.ficticio', '#view h1')
+    checar(len(J(pat, "TAR.lista.filter(function(t){return %s.indexOf(t.id)>=0})" % json.dumps(ids))) == 3 and pat.evaluate("typeof FIN==='undefined'||!FIN.length"), 'pátio vê as tarefas e nenhum dado financeiro')
+    pat.evaluate(f"acaoTarefa('iniciar',{ids[0]})")
+    t = ate(adm, f"(TAR.lista.find(function(x){{return x.id==={ids[0]}}})||{{}}).situacao==='em_andamento'", 12); checar(t is not None, f'escritório vê o início pelo celular em tempo real, sem recarregar ({t} s)')
+    pat.evaluate(f"acaoTarefa('iniciar',{ids[1]})")
+    cp.set_offline(True); pat.evaluate(f"acaoTarefa('concluir',{ids[0]}).then(function(){{return acaoTarefa('concluir',{ids[1]})}})")
+    checar(pat.evaluate('FILA.length') == 2, 'sem internet: dois registros ficam guardados no celular')
+    pat.wait_for_timeout(1200); r = adm.evaluate(f"rpc('registrar_tarefa_escritorio',{{p_tarefa:{ids[0]},p_acao:'parcial',p_progresso:60}}).then(function(){{return 'ok'}},function(e){{return e.message}})"); checar(r == 'ok', 'escritório registra conclusão parcial enquanto o celular está sem internet', r)
+    pat.evaluate("window.__av=[];(function(){var t=toast;toast=function(m,e){__av.push(m);return t(m,e)}})()")
+    cp.set_offline(False); pat.evaluate('processarFila()'); t = ate(pat, '!FILA.length', 15); checar(t is not None, f'internet volta: a fila é esvaziada ({t} s)')
+    sit = dict(l.split('|') for l in sql(f"select descricao, situacao || ' ' || coalesce(progresso::text, '-') from public.os_tarefas where id in ({ids[0]},{ids[1]})").splitlines())
+    checar(sit['Conflito'] == 'em_andamento 60' and sit['Sem conflito'].startswith('concluida'), 'o registro antigo não sobrescreve o escritório; o outro é gravado', sit)
+    checar(any('escritório atualizou' in m for m in J(pat, '__av')), 'o celular avisa o funcionário', J(pat, '__av'))
+
+    print('== 3. Fotos ==')
+    PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    ENVIA = "(function(c){return sb.storage.from('fotos-os').upload(c,new Blob([Uint8Array.from(atob('%s'),function(x){return x.charCodeAt(0)})],{type:'image/png'}),{contentType:'image/png'}).then(function(r){return r.error?'erro: '+r.error.message:'ok'})})" % PNG
+    cam = f'{os_}/{ids[2]}/teste.png'; r = pat.evaluate(f"{ENVIA}('{cam}')"); checar(r == 'ok', 'responsável envia foto da própria tarefa', r)
+    checar(pat.evaluate(f"{ENVIA}('{os_}/{ids[1]}/x.png')") != 'ok' and pat.evaluate(f"{ENVIA}('999/1/x.png')") != 'ok', 'não envia para tarefa concluída nem para outra OS')
+    r = pat.evaluate(f"rpc('iniciar_tarefa',{{p_tarefa:{ids[2]}}}).then(function(){{return rpc('concluir_tarefa',{{p_tarefa:{ids[2]},p_fotos:['{cam}']}})}}).then(function(){{return 'ok'}},function(e){{return e.message}})"); checar(r == 'ok', 'conclusão com foto', r)
+    checar(adm.evaluate(f"sb.storage.from('fotos-os').createSignedUrl('{cam}',60).then(function(r){{return r.error?r.error.message:fetch(r.data.signedUrl).then(function(x){{return x.status}})}})") == 200, 'escritório abre a foto por link temporário')
+
+    print('== 4. Televisão ==')
+    r = adm.evaluate("rpc('publicar_painel',{p_dados:projecaoPainel()}).then(function(){return 'ok'},function(e){return e.message})"); checar(r == 'ok', 'escritório publica o painel', r)
+    ct = contexto(1920, 1080); tv = pagina(ct, 'televisão'); entrar(tv, 'tv2.ficticia', '#tv .tv-top'); tx = tv.inner_text('#tv')
+    checar(len(tx) > 80 and 'Desenvolvido por Gustavo Ferreira' in tv.inner_text('body') and 'R$' not in tx, 'televisão entra com login próprio e mostra o painel, sem valores', tx[:200])
+    checar(tv.evaluate(f"sb.storage.from('fotos-os').createSignedUrl('{cam}',60).then(function(r){{return !!r.error}})"), 'televisão não abre as fotos')
+    checar(tv.evaluate("sb.from('sistema_doc').select('*').then(function(r){return (r.data||[]).length})") == 0, 'televisão não lê o documento do sistema')
+
+    print('== 5. Página antiga real aberta durante a atualização ==')
+    velha = pagina(ca, 'página antiga'); velha.goto(LOCAL + '/sistema/antiga.html'); velha.wait_for_selector('#nav a', timeout=20000); velha.wait_for_timeout(800)
+    checar(velha.evaluate("typeof V2==='undefined'"), 'a página antiga não conhece a 2.0')
+    alvo = J(adm, "OS.find(function(o){return o.id!==%d&&o.pecas.length>=2&&et(o)<9}).id" % os_)
+    adm.evaluate(f"(function(){{var o=getOS({alvo});o.pecas.forEach(function(p,i){{p.situ='pedida';p.chegou=false;p.chegouEm=null;p.forn='Forn '+i;p.pid='z'+i;p.obs='obs '+i}});persistir();return garantirSalvo()}})()")
+    t = ate(velha, f"VERSAO==={adm.evaluate('VERSAO')}", 12); checar(t is not None, f'a aba antiga recebe a versão nova em tempo real, sozinha ({t} s)')
+    antes = sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'"); antesr = sql("select md5((valor->'V2R')::text) from public.sistema_doc where chave='restrito'")
+    velha.evaluate(f"(function(){{var o=getOS({alvo});o.pecas[0].nome='RENOMEADA';o.obs='salvo pela antiga';marcarChegada({alvo},1,true);persistir();return garantirSalvo()}})()")
+    checar(sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'") == antes and sql("select md5((valor->'V2R')::text) from public.sistema_doc where chave='restrito'") == antesr, 'a aba antiga salva e V2/V2R ficam idênticos no banco')
+    t = ate(adm, f"getOS({alvo}).obs==='salvo pela antiga'", 12); pc = J(adm, f"getOS({alvo}).pecas"); checar(t is not None and pc[0]['nome'] == 'RENOMEADA' and all(p['pid'] == f'z{i}' and p['forn'] == f'Forn {i}' for i, p in enumerate(pc)) and pc[1]['chegou'] and pc[0]['situ'] == 'pedida', f'a 2.0 recebe a mudança ({t} s) e a peça renomeada mantém os dados', pc[:2])
+    velha.evaluate("clearInterval(tVersao);sb.removeAllChannels()"); adm.evaluate(f"(function(){{getOS({alvo}).cor='mais nova';persistir();return garantirSalvo()}})()")
+    velha.evaluate(f"(function(){{getOS({alvo}).cor='velha demais';persistir();return garantirSalvo()}})()"); checar(sql(f"select o->>'cor' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{alvo}'") == 'mais nova', 'aba antiga que ficou para trás não sobrescreve')
+    checar(not ERROS, 'sem erros de JavaScript em nenhuma tela', ERROS[:5]); checar(not FORA, 'nenhuma página procurou outro servidor', FORA[:3]); nav.close()
+print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')
+for f in FALHAS: print(' - ', f)
+sys.exit(1 if FALHAS else 0)

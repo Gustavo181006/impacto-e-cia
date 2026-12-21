@@ -60,3 +60,7 @@ do $$ declare f text; begin
     execute format('grant execute on function %s to authenticated, service_role', f);
   end loop;
 end $$;
+
+-- auxiliares usadas só pelas funções retiradas acima
+drop function if exists privado.registro_superado(bigint, timestamptz);
+drop function if exists privado.hora_execucao(timestamptz, timestamptz);

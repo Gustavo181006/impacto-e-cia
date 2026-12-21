@@ -38,8 +38,16 @@ jobs:
           npx "supabase@$VERSAO_CLI" start --exclude studio,logflare,vector,imgproxy,mailpit,supavisor
           npx "supabase@$VERSAO_CLI" status -o env > estado.env; . ./estado.env
           { echo "HML_URL=$API_URL"; echo "HML_CHAVE=${PUBLISHABLE_KEY:-$ANON_KEY}"; echo "HML_DB=$DB_URL"; echo "HML_CONTEINER=supabase_db_homologacao"; } >> "$GITHUB_ENV"
+          echo "HML_SENHAS=$RUNNER_TEMP/senhas.json" >> "$GITHUB_ENV"
+          ( pip install -q playwright && playwright install --with-deps chromium-headless-shell ) > /dev/null 2>&1
       - name: Testar o banco
         run: python3 homologacao/teste_banco.py
+      - name: Testar as telas reais no banco real
+        if: always()
+        run: python3 homologacao/teste_navegador.py
+      - name: Consumo da máquina
+        if: always()
+        run: docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'; free -m | head -2; df -h / | tail -1
   telas:
     if: github.event.repository.private && inputs.parte != 'banco'
     runs-on: ubuntu-latest

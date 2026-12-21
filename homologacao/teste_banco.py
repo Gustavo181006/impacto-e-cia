@@ -119,7 +119,8 @@ for quem, tk in (('anônimo', None), ('pátio', LAN), ('televisão', TV)):
     checar(rpc(tk, 'publicar_painel', p_dados={}) != 'ok', f'{quem} não publica na televisão')
     checar(not ler(tk, 'auditoria'), f'{quem} não lê a auditoria')
 for quem, tk in (('anônimo', None), ('televisão', TV)):
-    checar(not ler(tk, 'os_patio') and not ler(tk, 'os_tarefas') and not ler(tk, 'os_tarefa_eventos') and not ler(tk, 'usuarios'), f'{quem} não lê OS, tarefas, eventos nem usuários')
+    checar(not ler(tk, 'os_patio') and not ler(tk, 'os_tarefas') and not ler(tk, 'os_tarefa_eventos'), f'{quem} não lê OS, tarefas nem eventos')
+checar(not ler(None, 'usuarios') and [u['usuario'] for u in ler(TV, 'usuarios')] == ['tv.ficticia'] and [u['usuario'] for u in ler(LAN, 'usuarios')] == ['lanterneiro.ficticio'], 'em usuários, anônimo não lê nada; televisão e pátio leem só o próprio cadastro')
 checar(len(ler(LAN, 'os_patio') or []) == 30 and len(ler(ADM, 'os_patio') or []) == 30, 'pátio e administrador leem as OS')
 checar(not re.search(r'1234\.5|99\.9|cobrado|custo|preco|forn', json.dumps(ler(LAN, 'os_patio'))), 'pátio não recebe valores nem fornecedor')
 checar(rpc(PIN, 'iniciar_tarefa', p_tarefa=t1) == '42501', 'pátio não inicia tarefa de outra pessoa')
@@ -193,7 +194,9 @@ _, op, rs = doc(); p = next(o for o in op['OS'] if o['id'] == 1001)['pecas']
 checar(r == 'ok' and op['V2'] == OP2['V2'] and rs['V2R'] == RS2['V2R'], 'aba antiga salva e V2/V2R ficam idênticos', rpc.valor)
 checar(p[0]['nome'] == 'Farol RENOMEADO' and [z.get('pid') for z in p] == ['1001-0', '1001-1', '1001-2', None] and p[0]['situ'] == 'pedida' and 'situ' not in p[1], 'peça renomeada mantém os dados; chegada nova vence', p)
 checar([o['pecas'] for o in op['OS'] if o['id'] != 1001] == [o['pecas'] for o in OP2['OS'][1:]], 'as outras OS ficam intactas'); print(f'      gravação com proteção: {dur:.2f} s')
-op, rs = como_antiga(op, rs); del op['OS'][1]['pecas'][0]; salvar(op, rs); checar([z['peca']['pid'] for z in doc()[1]['V2'].get('pecasSemPar', [])] == ['1002-0'], 'peça sem par fica guardada em V2.pecasSemPar')
+op, rs = como_antiga(op, rs); del op['OS'][1]['pecas'][2]; del op['OS'][2]['pecas'][0]; salvar(op, rs); d = doc()[1]; sp = [z['peca']['pid'] for z in d['V2'].get('pecasSemPar', [])]
+checar('1002-2' in sp and len(sp) == 2, 'peça sem par fica guardada em V2.pecasSemPar', sp)
+todas = sorted([p['pid'] for o in d['OS'] for p in o['pecas'] if 'pid' in p] + sp); checar(todas == sorted(p['pid'] for o in OP2['OS'] for p in o['pecas']), 'nenhum dado de peça some: tudo está na OS ou guardado', len(todas))
 checar(int(sql("select count(*) from public.auditoria where acao = 'dados_2_0_preservados'")) >= 2, 'auditoria registra cada preservação')
 
 # ---------- 9. backup ----------
@@ -226,6 +229,11 @@ c = contagens(); checar(all(c[k] >= cont[k] for k in cont) and sql('select count
 for m in M: aplicar(m + '.sql')
 dif = {k: (DEPOIS.get(k), estrutura().get(k)) for k in DEPOIS if DEPOIS[k] != estrutura().get(k)}; checar(not dif, 'reaplicação devolve exatamente a estrutura da 2.0', dif)
 checar(sql('select count(*) from public.os_tarefa_justificativas') == just and rpc(ADM, 'registrar_tarefa_escritorio', p_tarefa=a, p_acao='corrigir', p_justificativa='Depois de reaplicar') == 'ok', 'a 2.0 volta a funcionar com o histórico anterior', rpc.valor)
+
+# logins fictícios para o teste das telas (arquivo temporário da máquina de teste, nunca no repositório)
+if os.environ.get('HML_SENHAS'):
+    st, d = criar('tv2.ficticia', 'Televisão Fictícia 2', 'painel'); checar(st == 200, 'login de televisão para o teste das telas', d)
+    json.dump(SENHAS, open(os.environ['HML_SENHAS'], 'w'))
 
 print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')
 for f in FALHAS: print(' - ', f)
