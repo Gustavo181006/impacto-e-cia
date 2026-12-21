@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   publicar:
+    if: ${{ !github.event.repository.private }} # a cópia privada de homologação nunca publica
     runs-on: ubuntu-latest
     environment:
       name: github-pages

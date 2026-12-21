@@ -1,7 +1,7 @@
 # Homologação automática: sobe um Supabase completo e VAZIO dentro da máquina do GitHub, testa e apaga tudo no fim.
 # Não usa segredo, não acessa a produção e não publica nada. Só roda quando alguém clica em "Run workflow".
 # O "if: private" impede que rode no repositório público. Ver HOMOLOGACAO.md.
-name: Homologação
+name: Homologação (dados fictícios)
 on:
   workflow_dispatch:
     inputs:
