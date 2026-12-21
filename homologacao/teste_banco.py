@@ -4,7 +4,7 @@ Precisa de: HML_URL, HML_CHAVE (publishable/anon), HML_DB (postgres://...), CODI
 Banco vazio, com supabase/migrations/ já aplicadas e a função admin no ar. Aplica as pendentes, testa, reverte e reaplica.
 PARA na hora se o endereço for o da produção (lido de site/config.js) ou se já houver usuários. Só biblioteca padrão.
 """
-import json, os, re, secrets, subprocess, sys, time, urllib.error, urllib.request
+import base64, gzip, json, os, re, secrets, subprocess, sys, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -14,6 +14,7 @@ PROD = re.search(r'https://([a-z0-9]+)\.supabase\.co', open(os.path.join(RAIZ, '
 if PROD in URL or PROD in DB: sys.exit('PARADO: este endereço é o da PRODUÇÃO.')
 if not (URL and CHAVE and DB): sys.exit('PARADO: defina HML_URL, HML_CHAVE e HML_DB.')
 
+FASE1 = os.environ.get('HML_FASE1') == '1'  # primeira implantação: três migrações num arquivo só, função do servidor atual, sem a TV
 FALHAS, OKS = [], []
 def checar(cond, nome, detalhe=''):
     (OKS if cond else FALHAS).append(nome); print(('  OK  ' if cond else '  FALHOU ') + nome + ('' if cond or detalhe == '' else f' → {detalhe}'), flush=True)
@@ -44,7 +45,7 @@ def arquivo(nome):
     r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-q', '--single-transaction', '-f', os.path.join(RAIZ, 'supabase', 'pendentes', nome)], capture_output=True, text=True)
     return r.returncode == 0, r.stderr[-600:]
 def aplicar(nome):
-    ok, e = arquivo(nome); checar(ok, 'aplica ' + nome, e); sql("notify pgrst, 'reload schema'"); time.sleep(2); return ok
+    ini = time.time(); ok, e = arquivo(nome); print(f'      {nome}: {time.time() - ini:.2f} s'); checar(ok, 'aplica ' + nome, e); sql("notify pgrst, 'reload schema'"); time.sleep(2); return ok
 def iso(**d): return (datetime.now(timezone.utc) - timedelta(**d)).isoformat()
 
 ESTRUTURA = """select coalesce(json_object_agg(k, v), '{}') from (
@@ -53,10 +54,14 @@ ESTRUTURA = """select coalesce(json_object_agg(k, v), '{}') from (
   union all select 'c ' || conrelid::regclass || '.' || conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'public'::regnamespace
   union all select 'l ' || table_name || '.' || column_name, data_type || is_nullable from information_schema.columns where table_schema = 'public') s"""
 def estrutura(): return json.loads(sql(ESTRUTURA))
+def retrato(rotulo):  # estrutura completa no registro da execução, para comparar com a da produção (só metadados)
+    r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-qAt', '-f', os.path.join(RAIZ, 'homologacao', 'estrutura.sql')], capture_output=True, text=True); checar(r.returncode == 0, 'retrato da estrutura: ' + rotulo, r.stderr[-300:])
+    b = base64.b64encode(gzip.compress(r.stdout.encode())).decode(); [print(f'RETRATO {rotulo} {b[i:i + 2000]}') for i in range(0, len(b), 2000)]
 def contagens(): return {t: int(sql(f'select count(*) from public.{t}')) for t in ('usuarios', 'os_patio', 'os_tarefas', 'os_tarefa_eventos', 'auditoria')}
 
 # ---------- 0. usuários e dados fictícios ----------
 print('== 0. Ambiente vazio, usuários e dados fictícios ==')
+retrato('base')
 if sql('select count(*) from public.usuarios') != '0': sys.exit('PARADO: o banco já tem usuários. Este teste só roda em banco vazio.')
 def senha(): return 'Hml-' + secrets.token_urlsafe(15) + '7!'
 SENHAS = {'chefe.ficticio': senha()}
@@ -96,31 +101,44 @@ def ev(i, tipo=None): return [e for e in ler(ADM, 'os_tarefa_eventos', f'select=
 antiga1 = tarefa(1001, 'Feita antes da atualização'); rpc(LAN, 'iniciar_tarefa', p_tarefa=antiga1); checar(rpc(LAN, 'concluir_tarefa', p_tarefa=antiga1) == 'ok', 'tarefa concluída ainda no banco antigo')
 
 # ---------- 1. migrações na ordem de produção ----------
-print('== 1. As quatro migrações, na ordem da produção ==')
+if os.environ.get('HML_SECRETA') and os.environ.get('HML_SENHAS'):  # cópia de segurança antes de atualizar, como na implantação
+    json.dump(SENHAS, open(os.environ['HML_SENHAS'], 'w')); checar(subprocess.run([sys.executable, os.path.join(RAIZ, 'homologacao', 'teste_backup.py'), '--antes']).returncode == 0, 'backup antes da atualização')
+print('== 1. ' + ('As três migrações da primeira implantação, num arquivo só ==' if FASE1 else 'As quatro migrações, na ordem da produção =='))
 ANTES, CONT = estrutura(), contagens()
 M = ['20261224090000_preservar_v2', '20261222090000_impedimentos_patio', '20261223090000_registro_escritorio', '20261221090000_painel_oficina']
 OP2 = json.loads(json.dumps(OP)); RS2 = dict(RS, V2R={'custo': 1})
 for i, o in enumerate(OP2['OS']): o['pecas'] = [peca(p['nome'], situ='pedida', forn=f'Forn {k}', pid=f'{o["id"]}-{k}', resp='R', obs='o', hist=[{'txt': 'h'}]) for k, p in enumerate(o['pecas'])]
 OP2['V2'] = {'ativ': [{'id': 1, 'os': 1001}], 'pend': [{'id': 1}], 'seq': 2}
-aplicar(M[0] + '.sql')
+F1 = os.path.join('fase1', 'aplicar.sql')
+if FASE1:
+    checar(subprocess.run([sys.executable, os.path.join(RAIZ, 'supabase', 'pendentes', 'fase1', 'gerar.py'), '--conferir']).returncode == 0, 'o arquivo da implantação está em dia com as migrações')
+    # se o banco não for o conferido, ou se alguém estiver usando, para sem mudar nada
+    sql("do $x$ begin execute (select replace(pg_get_functiondef('public.iniciar_tarefa(bigint)'::regprocedure), 'Sem permissão.', 'Sem permissao.')); end $x$"); x = estrutura(); ok, e = arquivo(F1); checar(not ok and 'PARADO' in e and estrutura() == x, 'recusa um banco diferente do conferido, sem mudar nada', e)
+    sql("do $x$ begin execute (select replace(pg_get_functiondef('public.iniciar_tarefa(bigint)'::regprocedure), 'Sem permissao.', 'Sem permissão.')); end $x$"); checar(estrutura() == ANTES, 'banco de volta ao estado conferido')
+    trava = subprocess.Popen(['psql', DB, '-qAt', '-c', 'begin; lock table public.os_tarefas in share mode; select pg_sleep(9)']); time.sleep(1); ini = time.time(); ok, e = arquivo(F1); dt = time.time() - ini; trava.wait()
+    checar(not ok and 'lock timeout' in e and dt < 8 and estrutura() == ANTES, f'tabela em uso: desiste em {dt:.1f} s e desfaz tudo o que já tinha feito', e)
+    aplicar(F1); M = M[:3]
+else: aplicar(M[0] + '.sql')
 checar(salvar(OP, RS) == 'ok' and 'V2' not in doc()[1], 'com a versão antiga no ar, a migração de proteção não muda nada')
-for m in M[1:]: aplicar(m + '.sql')
+for m in [] if FASE1 else M[1:]: aplicar(m + '.sql')
 c = contagens(); c['auditoria'] = CONT['auditoria']; checar(c == CONT, 'nenhum registro criado ou perdido pelas migrações', (CONT, c))
-DEPOIS = estrutura()
+DEPOIS = estrutura(); retrato('fase1' if FASE1 else 'completa')
 
 # ---------- 2. permissões ----------
 print('== 2. Permissões de acesso ==')
-st, d = criar('tv.ficticia', 'Televisão Fictícia', 'painel'); checar(st == 200, 'cria o login da televisão', (st, d)); TV = entrar('tv.ficticia')
+st, d = criar('tv.ficticia', 'Televisão Fictícia', 'painel'); checar(st == 400 and 'Papel' in str(d) if FASE1 else st == 200, 'login de televisão ainda não é aceito' if FASE1 else 'cria o login da televisão', (st, d)); TV = None if FASE1 else entrar('tv.ficticia')
 t1 = tarefa(1002, 'Permissões')
 for quem, tk in (('anônimo', None), ('pátio', LAN), ('televisão', TV)):
+    if FASE1 and quem == 'televisão': continue
     checar(not ler(tk, 'sistema_doc'), f'{quem} não lê sistema_doc'); checar(rpc(tk, 'salvar_sistema', p_versao=0, p_operacional={}, p_restrito={}) != 'ok', f'{quem} não salva o sistema')
     checar(rpc(tk, 'registrar_tarefa_escritorio', p_tarefa=t1, p_acao='concluir') != 'ok', f'{quem} não registra pelo escritório')
     checar(rpc(tk, 'designar_tarefa', p_tarefa=t1, p_responsavel=IDS['pintor.ficticio']) != 'ok', f'{quem} não reatribui')
     checar(rpc(tk, 'publicar_painel', p_dados={}) != 'ok', f'{quem} não publica na televisão')
     checar(not ler(tk, 'auditoria'), f'{quem} não lê a auditoria')
 for quem, tk in (('anônimo', None), ('televisão', TV)):
+    if FASE1 and quem == 'televisão': continue
     checar(not ler(tk, 'os_patio') and not ler(tk, 'os_tarefas') and not ler(tk, 'os_tarefa_eventos'), f'{quem} não lê OS, tarefas nem eventos')
-checar(not ler(None, 'usuarios') and [u['usuario'] for u in ler(TV, 'usuarios')] == ['tv.ficticia'] and [u['usuario'] for u in ler(LAN, 'usuarios')] == ['lanterneiro.ficticio'], 'em usuários, anônimo não lê nada; televisão e pátio leem só o próprio cadastro')
+checar(not ler(None, 'usuarios') and (FASE1 or [u['usuario'] for u in ler(TV, 'usuarios')] == ['tv.ficticia']) and [u['usuario'] for u in ler(LAN, 'usuarios')] == ['lanterneiro.ficticio'], 'em usuários, anônimo não lê nada; televisão e pátio leem só o próprio cadastro')
 checar(len(ler(LAN, 'os_patio') or []) == 30 and len(ler(ADM, 'os_patio') or []) == 30, 'pátio e administrador leem as OS')
 checar(not re.search(r'1234\.5|99\.9|cobrado|custo|preco|forn', json.dumps(ler(LAN, 'os_patio'))), 'pátio não recebe valores nem fornecedor')
 checar(rpc(PIN, 'iniciar_tarefa', p_tarefa=t1) == '42501', 'pátio não inicia tarefa de outra pessoa')
@@ -178,9 +196,11 @@ checar(rpc(LAN, 'iniciar_tarefa', p_tarefa=a) == 'P0423' and rpc(ADM, 'registrar
 o['bloq'] = {'total': 'Texto interno que não pode vazar'}; salvar(op, rs); checar(rpc(LAN, 'concluir_tarefa', p_tarefa=b) == 'P0423' and 'interno' not in json.dumps(rpc.valor), 'impedimento total trava tudo e não mostra texto livre', rpc.valor)
 
 print('== 7. Televisão ==')
-r = rpc(ADM, 'publicar_painel', p_dados={'gerado': iso(), 'segredo': 1, 'veiculos': [{'os': 1001, 'modelo': 'Modelo', 'cliente': 'Nome', 'cobrado': 1234.5}]}); r2 = rpc(TV, 'ler_painel'); d = json.dumps(rpc.valor)
-checar(r == r2 == 'ok' and 'Modelo' in d and not re.search('segredo|cliente|cobrado', d), 'televisão lê só os campos permitidos', d)
-checar(rpc(LAN, 'ler_painel') == '42501' and rpc(None, 'ler_painel') != 'ok', 'pátio e anônimo não leem a publicação da televisão')
+if FASE1: checar(rpc(ADM, 'publicar_painel', p_dados={}) == 'PGRST202' and rpc(ADM, 'ler_painel') == 'PGRST202', 'os recursos da televisão não existem nesta fase', rpc.valor)
+else:
+    r = rpc(ADM, 'publicar_painel', p_dados={'gerado': iso(), 'segredo': 1, 'veiculos': [{'os': 1001, 'modelo': 'Modelo', 'cliente': 'Nome', 'cobrado': 1234.5}]}); r2 = rpc(TV, 'ler_painel'); d = json.dumps(rpc.valor)
+    checar(r == r2 == 'ok' and 'Modelo' in d and not re.search('segredo|cliente|cobrado', d), 'televisão lê só os campos permitidos', d)
+    checar(rpc(LAN, 'ler_painel') == '42501' and rpc(None, 'ler_painel') != 'ok', 'pátio e anônimo não leem a publicação da televisão')
 
 # ---------- 8. V2/V2R ----------
 print('== 8. Proteção de V2/V2R e das peças ==')
@@ -216,23 +236,25 @@ sql("update public.sistema_doc set valor = jsonb_set(valor, '{V2}', $j$" + json.
 
 # ---------- 10. reversão ----------
 print('== 10. Reversão e reaplicação ==')
-ok, e = arquivo(M[3] + '_reverter.sql'); checar(not ok and 'painel' in e, 'reversão do painel para, sem mudar nada, enquanto houver login de televisão')
-st, d = funcao({'acao': 'alterar_usuario', 'id': IDS['tv.ficticia'], 'papel': 'patio', 'funcoes': [F['Lavador']], 'ativo': False}, ADM); checar(st == 200, 'login da televisão convertido e desativado', d)
+if not FASE1: ok, e = arquivo(M[3] + '_reverter.sql'); checar(not ok and 'painel' in e, 'reversão do painel para, sem mudar nada, enquanto houver login de televisão')
+if not FASE1: st, d = funcao({'acao': 'alterar_usuario', 'id': IDS['tv.ficticia'], 'papel': 'patio', 'funcoes': [F['Lavador']], 'ativo': False}, ADM); checar(st == 200, 'login da televisão convertido e desativado', d)
 cont = contagens(); just = sql('select count(*) from public.os_tarefa_justificativas'); v2 = doc()[1]['V2']
-for m in (M[3], M[2], M[1]): aplicar(m + '_reverter.sql')
+for m in [os.path.join('fase1', 'reverter')] if FASE1 else [M[3] + '_reverter', M[2] + '_reverter', M[1] + '_reverter']: aplicar(m + '.sql')
 op, rs = como_antiga(*doc()[1:]); checar(salvar(op, rs) == 'ok' and doc()[1]['V2'] == v2, 'versão antiga trabalha depois da reversão sem apagar V2')
 a = tarefa(1009, 'Depois da reversão'); checar(rpc(LAN, 'iniciar_tarefa', p_tarefa=a) == 'ok' and rpc(LAN, 'concluir_tarefa', p_tarefa=a) == 'ok', 'pátio funciona no banco revertido', rpc.valor)
+if FASE1:
+    aplicar(F1); dif = {k: DEPOIS[k] for k in DEPOIS if DEPOIS[k] != estrutura().get(k)}; checar(not dif, 'com a proteção ainda instalada, o mesmo arquivo reaplica a fase 1', dif); aplicar(os.path.join('fase1', 'reverter.sql'))
 aplicar(M[0] + '_reverter.sql'); fim = estrutura()
 dif = {k: (ANTES[k], fim.get(k)) for k in ANTES if ANTES[k] != fim.get(k) and 'tipo_check' not in k}; checar(not dif, 'funções, permissões e políticas voltam a ser as anteriores', dif)
 sobra = [k for k in fim if k not in ANTES and k[0] == 'f']; checar(not sobra, 'nenhuma função nova sobra', sobra)
 c = contagens(); checar(all(c[k] >= cont[k] for k in cont) and sql('select count(*) from public.os_tarefa_justificativas') == just, 'eventos, tarefas e justificativas preservados', (cont, c))
-for m in M: aplicar(m + '.sql')
+for m in [F1[:-4]] if FASE1 else M: aplicar(m + '.sql')
 dif = {k: (DEPOIS.get(k), estrutura().get(k)) for k in DEPOIS if DEPOIS[k] != estrutura().get(k)}; checar(not dif, 'reaplicação devolve exatamente a estrutura da 2.0', dif)
 checar(sql('select count(*) from public.os_tarefa_justificativas') == just and rpc(ADM, 'registrar_tarefa_escritorio', p_tarefa=a, p_acao='corrigir', p_justificativa='Depois de reaplicar') == 'ok', 'a 2.0 volta a funcionar com o histórico anterior', rpc.valor)
 
 # logins fictícios para o teste das telas (arquivo temporário da máquina de teste, nunca no repositório)
 if os.environ.get('HML_SENHAS'):
-    st, d = criar('tv2.ficticia', 'Televisão Fictícia 2', 'painel'); checar(st == 200, 'login de televisão para o teste das telas', d)
+    if not FASE1: st, d = criar('tv2.ficticia', 'Televisão Fictícia 2', 'painel'); checar(st == 200, 'login de televisão para o teste das telas', d)
     json.dump(SENHAS, open(os.environ['HML_SENHAS'], 'w'))
 
 print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')

@@ -1,0 +1,8 @@
+{
+  "name": "impacto-backup",
+  "private": true,
+  "type": "module",
+  "description": "Backup criptografado do banco e das fotos. Ver backup/LEIA-ME.md",
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "pg": "8.23.1" }
+}

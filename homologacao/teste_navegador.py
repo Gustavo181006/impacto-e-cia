@@ -6,7 +6,7 @@ RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 URL, CHAVE, DB = (os.environ[k] for k in ('HML_URL', 'HML_CHAVE', 'HML_DB'))
 PROD = re.search(r'https://([a-z0-9]+)\.supabase\.co', open(os.path.join(SITE, 'config.js'), encoding='utf-8').read()).group(1)
 if PROD in URL or PROD in DB: sys.exit('PARADO: este endereço é o da PRODUÇÃO.')
-SENHAS = json.load(open(os.environ['HML_SENHAS']))
+SENHAS = json.load(open(os.environ['HML_SENHAS'])); FASE1 = os.environ.get('HML_FASE1') == '1'
 ANTIGA = subprocess.run(['git', '-C', RAIZ, 'show', 'b0470838f13ff2cae461b2f4d361375b1a3d2e78:site/sistema/index.html'], capture_output=True, text=True, encoding='utf-8', check=True).stdout
 FALHAS, OKS, FORA, ERROS = [], [], [], []
 def checar(c, nome, det=''):
@@ -101,11 +101,15 @@ with sync_playwright() as pw:
     checar(adm.evaluate(f"sb.storage.from('fotos-os').createSignedUrl('{cam}',60).then(function(r){{return r.error?r.error.message:fetch(r.data.signedUrl).then(function(x){{return x.status}})}})") == 200, 'escritório abre a foto por link temporário')
 
     print('== 4. Televisão ==')
-    r = adm.evaluate("rpc('publicar_painel',{p_dados:projecaoPainel()}).then(function(){return 'ok'},function(e){return e.message})"); checar(r == 'ok', 'escritório publica o painel', r)
-    ct = contexto(1920, 1080); tv = pagina(ct, 'televisão'); entrar(tv, 'tv2.ficticia', '#tv .tv-top'); tx = tv.inner_text('#tv')
-    checar(len(tx) > 80 and 'Desenvolvido por Gustavo Ferreira' in tv.inner_text('body') and 'R$' not in tx, 'televisão entra com login próprio e mostra o painel, sem valores', tx[:200])
-    checar(tv.evaluate(f"sb.storage.from('fotos-os').createSignedUrl('{cam}',60).then(function(r){{return !!r.error}})"), 'televisão não abre as fotos')
-    checar(tv.evaluate("sb.from('sistema_doc').select('*').then(function(r){return (r.data||[]).length})") == 0, 'televisão não lê o documento do sistema')
+    if FASE1:
+        op_ = adm.evaluate("(function(){V2.cfg.modulos=Object.assign({},V2.cfg.modulos,{tv:false});page='usuarios';render();return MENU.some(function(m){return m[0]==='tv'})&&V2N.paginaAtiva('tv')})()"); checar(not op_, 'página da televisão fica desligada')
+        fonte = adm.evaluate("(function(){dlgUsuario();return $('us_papel').innerHTML})()"); checar('Pátio' in fonte and 'Painel' not in fonte, 'novo usuário: o papel da televisão não é oferecido', fonte); adm.evaluate('closeModal()')
+    else:
+        r = adm.evaluate("rpc('publicar_painel',{p_dados:projecaoPainel()}).then(function(){return 'ok'},function(e){return e.message})"); checar(r == 'ok', 'escritório publica o painel', r)
+        ct = contexto(1920, 1080); tv = pagina(ct, 'televisão'); entrar(tv, 'tv2.ficticia', '#tv .tv-top'); tx = tv.inner_text('#tv')
+        checar(len(tx) > 80 and 'Desenvolvido por Gustavo Ferreira' in tv.inner_text('body') and 'R$' not in tx, 'televisão entra com login próprio e mostra o painel, sem valores', tx[:200])
+        checar(tv.evaluate(f"sb.storage.from('fotos-os').createSignedUrl('{cam}',60).then(function(r){{return !!r.error}})"), 'televisão não abre as fotos')
+        checar(tv.evaluate("sb.from('sistema_doc').select('*').then(function(r){return (r.data||[]).length})") == 0, 'televisão não lê o documento do sistema')
 
     print('== 5. Página antiga real aberta durante a atualização ==')
     velha = pagina(ca, 'página antiga'); velha.on('console', lambda m: m.type in ('error', 'warning') and print('      [antiga]', m.text[:300])); velha.on('response', lambda r: r.status >= 400 and print('      [antiga] HTTP', r.status, r.url[-120:]))
@@ -124,35 +128,49 @@ with sync_playwright() as pw:
     t = ate(adm, f"getOS({alvo}).obs==='salvo pela antiga'", 12); pc = J(adm, f"getOS({alvo}).pecas"); checar(t is not None and pc[0]['nome'] == 'RENOMEADA' and all(p['pid'] == f'z{i}' and p['forn'] == f'Forn {i}' for i, p in enumerate(pc)) and pc[1]['chegou'] and pc[0]['situ'] == 'pedida', f'a 2.0 recebe a mudança ({t} s) e a peça renomeada mantém os dados', pc[:2])
     velha.evaluate("clearInterval(tVersao);sb.removeAllChannels()"); adm.evaluate(f"(function(){{getOS({alvo}).cor='mais nova';persistir();return garantirSalvo()}})()")
     velha.evaluate(f"(function(){{getOS({alvo}).cor='velha demais';persistir();return garantirSalvo()}})()"); checar(sql(f"select o->>'cor' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{alvo}'") == 'mais nova', 'aba antiga que ficou para trás não sobrescreve')
-    print('== 6. Primeira fase: 2.0 publicada só com a migração de proteção (sem as outras três) ==')
-    for c in (ca, cp, ct): c.close()
-    sql("update public.usuarios set papel = 'patio', ativo = false where papel = 'painel'")
-    for f in ('20261221090000_painel_oficina', '20261223090000_registro_escritorio', '20261222090000_impedimentos_patio'):
-        r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-q', '--single-transaction', '-f', os.path.join(RAIZ, 'supabase', 'pendentes', f + '_reverter.sql')], capture_output=True, text=True)
-        checar(r.returncode == 0, 'retira ' + f, r.stderr[-300:])
-    # estado real da fase 1: as colunas novas nunca existiram
-    sql("""drop table if exists public.os_tarefa_justificativas; alter table public.os_tarefas drop column executor_externo, drop column progresso, drop column registrada_por, drop column origem, drop column atualizada_em;
-      alter table public.os_tarefa_eventos drop column executado_por, drop column executor_externo, drop column executado_em, drop column origem; notify pgrst, 'reload schema'"""); time.sleep(3)
-    ca = contexto(); adm = pagina(ca, 'fase 1 admin'); entrar(adm, 'chefe.ficticio')
-    for g in J(adm, "menu().map(function(m){return m[0]})"): adm.evaluate(f"(function(){{page={json.dumps(g)};render()}})()")
-    checar(not ERROS, 'fase 1: todas as telas do escritório abrem', ERROS[:4])
-    adm.evaluate(f"(function(){{V2.cfg.modulos={{}};moverEtapa({os_},7);persistir();return garantirSalvo()}})()")
-    checar(sql(f"select o->>'etapa' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{os_}'") == '7', 'fase 1: mudar a etapa grava no banco')
-    ids = adm.evaluate(f"""(function(){{var u=TAR.equipe.find(function(x){{return /Lanterneiro/.test(x.nome)}});
-      return ['F1 on','F1 off','F1 escritório'].reduce(function(a,d){{return a.then(function(l){{return rpc('criar_tarefa',{{p_os:{os_},p_descricao:d,p_funcao:u.funcoes[0],p_responsavel:u.id}}).then(function(i){{return l.concat(i)}})}})}},Promise.resolve([])).then(function(l){{return atualizarTarefas().then(function(){{return l}})}})}})()""")
-    adm.evaluate(f"openOS({os_})"); adm.wait_for_timeout(500); checar('F1 on' in adm.inner_text('#mdlBox'), 'fase 1: ficha da OS mostra tarefas e histórico')
-    cp = contexto(390, 800); pat = pagina(cp, 'fase 1 pátio'); entrar(pat, 'lanterneiro.ficticio', '#view h1')
-    pat.evaluate(f"acaoTarefa('iniciar',{ids[0]}).then(function(){{return acaoTarefa('concluir',{ids[0]})}})")
-    cp.set_offline(True); pat.evaluate(f"acaoTarefa('iniciar',{ids[1]})"); cp.set_offline(False); pat.evaluate('processarFila()'); ate(pat, '!FILA.length', 15); pat.wait_for_timeout(500)
-    sit = dict(l.split('|') for l in sql(f"select descricao, situacao from public.os_tarefas where id in ({ids[0]},{ids[1]})").splitlines())
-    checar(sit == {'F1 on': 'concluida', 'F1 off': 'em_andamento'}, 'fase 1: celular inicia, conclui e envia a fila offline', sit)
-    adm.evaluate("window.__av=[];(function(){var t=toast;toast=function(m,e){__av.push(m);return t(m,e)}})()")
-    r = adm.evaluate(f"Promise.resolve(registrarAtividade('t{ids[2]}','concluir',{{}}))"); av = J(adm, '__av')
-    checar(r is False and any('precisa da atualização do banco' in x for x in av), 'fase 1: registrar tarefa do pátio pelo escritório avisa que depende do banco, sem fingir', av)
-    velha = pagina(ca, 'fase 1 antiga'); velha.goto(LOCAL + '/sistema/antiga.html'); velha.wait_for_selector('#nav a', timeout=20000); velha.wait_for_timeout(800)
-    antes = sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'")
-    velha.evaluate(f"(function(){{getOS({os_}).obs='antiga na fase 1';persistir();return garantirSalvo()}})()")
-    checar(sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'") == antes and sql(f"select o->>'obs' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{os_}'") == 'antiga na fase 1', 'fase 1: aba antiga salva sem apagar a 2.0')
+    if FASE1:
+        print('== 6. Migração aplicada com páginas abertas e em uso ==')
+        def arq(n):
+            r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-q', '-f', os.path.join(RAIZ, 'supabase', 'pendentes', 'fase1', n)], capture_output=True, text=True); checar(r.returncode == 0, n + ' com três páginas abertas', r.stderr[-300:]); time.sleep(2)
+        velha.reload(); velha.wait_for_selector('#nav a', timeout=20000); velha.wait_for_timeout(800); arq('reverter.sql')
+        cria = "(function(){var u=TAR.equipe.find(function(x){return /Lanterneiro/.test(x.nome)});return rpc('criar_tarefa',{p_os:%d,p_descricao:'%%s',p_funcao:u.funcoes[0],p_responsavel:u.id})})()" % os_
+        n1 = adm.evaluate(cria % 'Durante'); pat.evaluate(f"acaoTarefa('iniciar',{n1})"); pat.wait_for_timeout(700); checar(sql(f'select situacao from public.os_tarefas where id = {n1}') == 'em_andamento', 'celular já aberto trabalha no banco sem a migração')
+        arq('aplicar.sql'); pat.evaluate(f"acaoTarefa('concluir',{n1})"); pat.wait_for_timeout(700); checar(sql(f'select situacao from public.os_tarefas where id = {n1}') == 'concluida', 'o mesmo celular, sem recarregar, conclui depois da migração')
+        velha.evaluate(f"(function(){{getOS({os_}).obs='antiga depois da migração';persistir();return garantirSalvo()}})()"); t = ate(adm, f"getOS({os_}).obs==='antiga depois da migração'", 12); checar(t is not None, f'aba antiga, sem recarregar, salva; a nova recebe ({t} s)')
+        n2 = adm.evaluate(cria % 'Escritório depois'); adm.evaluate('atualizarTarefas()'); r = adm.evaluate(f"rpc('registrar_tarefa_escritorio',{{p_tarefa:{n2},p_acao:'concluir'}}).then(function(){{return 'ok'}},function(e){{return e.message}})"); checar(r == 'ok', 'escritório registra a tarefa do pátio logo depois', r)
+        adm.evaluate("(function(){V2.cfg.modulos={};persistir();return garantirSalvo()})()"); a2 = pagina(ca, 'configuração inicial'); a2.goto(LOCAL + '/sistema/'); a2.wait_for_selector('#nav a', timeout=20000)
+        for g in J(a2, "menu().map(function(m){return m[0]})"): a2.evaluate(f"(function(){{page={json.dumps(g)};render()}})()")
+        checar(not ERROS, 'módulos desligados, como na estreia: todas as telas abrem', ERROS[:4])
+    else:
+        print('== 6. Primeira fase: 2.0 publicada só com a migração de proteção (sem as outras três) ==')
+        for c in (ca, cp, ct): c.close()
+        sql("update public.usuarios set papel = 'patio', ativo = false where papel = 'painel'")
+        for f in ('20261221090000_painel_oficina', '20261223090000_registro_escritorio', '20261222090000_impedimentos_patio'):
+            r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-q', '--single-transaction', '-f', os.path.join(RAIZ, 'supabase', 'pendentes', f + '_reverter.sql')], capture_output=True, text=True)
+            checar(r.returncode == 0, 'retira ' + f, r.stderr[-300:])
+        # estado real da fase 1: as colunas novas nunca existiram
+        sql("""drop table if exists public.os_tarefa_justificativas; alter table public.os_tarefas drop column executor_externo, drop column progresso, drop column registrada_por, drop column origem, drop column atualizada_em;
+          alter table public.os_tarefa_eventos drop column executado_por, drop column executor_externo, drop column executado_em, drop column origem; notify pgrst, 'reload schema'"""); time.sleep(3)
+        ca = contexto(); adm = pagina(ca, 'fase 1 admin'); entrar(adm, 'chefe.ficticio')
+        for g in J(adm, "menu().map(function(m){return m[0]})"): adm.evaluate(f"(function(){{page={json.dumps(g)};render()}})()")
+        checar(not ERROS, 'fase 1: todas as telas do escritório abrem', ERROS[:4])
+        adm.evaluate(f"(function(){{V2.cfg.modulos={{}};moverEtapa({os_},7);persistir();return garantirSalvo()}})()")
+        checar(sql(f"select o->>'etapa' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{os_}'") == '7', 'fase 1: mudar a etapa grava no banco')
+        ids = adm.evaluate(f"""(function(){{var u=TAR.equipe.find(function(x){{return /Lanterneiro/.test(x.nome)}});
+          return ['F1 on','F1 off','F1 escritório'].reduce(function(a,d){{return a.then(function(l){{return rpc('criar_tarefa',{{p_os:{os_},p_descricao:d,p_funcao:u.funcoes[0],p_responsavel:u.id}}).then(function(i){{return l.concat(i)}})}})}},Promise.resolve([])).then(function(l){{return atualizarTarefas().then(function(){{return l}})}})}})()""")
+        adm.evaluate(f"openOS({os_})"); adm.wait_for_timeout(500); checar('F1 on' in adm.inner_text('#mdlBox'), 'fase 1: ficha da OS mostra tarefas e histórico')
+        cp = contexto(390, 800); pat = pagina(cp, 'fase 1 pátio'); entrar(pat, 'lanterneiro.ficticio', '#view h1')
+        pat.evaluate(f"acaoTarefa('iniciar',{ids[0]}).then(function(){{return acaoTarefa('concluir',{ids[0]})}})")
+        cp.set_offline(True); pat.evaluate(f"acaoTarefa('iniciar',{ids[1]})"); cp.set_offline(False); pat.evaluate('processarFila()'); ate(pat, '!FILA.length', 15); pat.wait_for_timeout(500)
+        sit = dict(l.split('|') for l in sql(f"select descricao, situacao from public.os_tarefas where id in ({ids[0]},{ids[1]})").splitlines())
+        checar(sit == {'F1 on': 'concluida', 'F1 off': 'em_andamento'}, 'fase 1: celular inicia, conclui e envia a fila offline', sit)
+        adm.evaluate("window.__av=[];(function(){var t=toast;toast=function(m,e){__av.push(m);return t(m,e)}})()")
+        r = adm.evaluate(f"Promise.resolve(registrarAtividade('t{ids[2]}','concluir',{{}}))"); av = J(adm, '__av')
+        checar(r is False and any('precisa da atualização do banco' in x for x in av), 'fase 1: registrar tarefa do pátio pelo escritório avisa que depende do banco, sem fingir', av)
+        velha = pagina(ca, 'fase 1 antiga'); velha.goto(LOCAL + '/sistema/antiga.html'); velha.wait_for_selector('#nav a', timeout=20000); velha.wait_for_timeout(800)
+        antes = sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'")
+        velha.evaluate(f"(function(){{getOS({os_}).obs='antiga na fase 1';persistir();return garantirSalvo()}})()")
+        checar(sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'") == antes and sql(f"select o->>'obs' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{os_}'") == 'antiga na fase 1', 'fase 1: aba antiga salva sem apagar a 2.0')
     checar(not ERROS, 'sem erros de JavaScript em nenhuma tela', ERROS[:5]); checar(not FORA, 'nenhuma página procurou outro servidor', FORA[:3]); nav.close()
 print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')
 for f in FALHAS: print(' - ', f)

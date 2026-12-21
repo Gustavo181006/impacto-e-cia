@@ -1,0 +1,57 @@
+"""Ensaio do backup criptografado (backup/backup.mjs) no Supabase isolado: copia, apaga TUDO, restaura e compara linha a linha.
+Roda por último: destrói os dados fictícios. Precisa de HML_URL, HML_DB, HML_CHAVE, HML_SECRETA, HML_SENHAS."""
+import json, os, re, secrets, subprocess, sys, time, urllib.error, urllib.request
+RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); TMP = os.environ.get('RUNNER_TEMP', '/tmp')
+URL, DB, CHAVE, SECRETA = (os.environ[k] for k in ('HML_URL', 'HML_DB', 'HML_CHAVE', 'HML_SECRETA')); SENHAS = json.load(open(os.environ['HML_SENHAS']))
+PROD = re.search(r'https://([a-z0-9]+)\.supabase\.co', open(os.path.join(RAIZ, 'site', 'config.js'), encoding='utf-8').read()).group(1)
+if PROD in URL or PROD in DB or '127.0.0.1' not in DB: sys.exit('PARADO: só roda no ambiente isolado.')
+m = re.match(r'postgres(?:ql)?://([^:]+):([^@]+)@([^:]+):(\d+)/', DB); FALHAS, OKS = [], []
+FRASE = os.environ.get('HML_FRASE') or secrets.token_urlsafe(24)
+AMB = dict(os.environ, BKP_USUARIO=m[1], BKP_SENHA_BANCO=m[2], BKP_HOST=m[3], BKP_PORTA=m[4], BKP_URL=URL, BKP_CHAVE_SECRETA=SECRETA, BKP_FRASE=FRASE)
+def checar(c, nome, det=''): (OKS if c else FALHAS).append(nome); print(('  OK  ' if c else '  FALHOU ') + nome + ('' if c or det == '' else f' → {str(det)[:700]}'), flush=True)
+def sql(q):
+    r = subprocess.run(['psql', DB, '-v', 'ON_ERROR_STOP=1', '-qAt'], input=q, capture_output=True, text=True)
+    if r.returncode: raise RuntimeError(r.stderr[-500:])
+    return r.stdout.strip()
+def bkp(*a, **amb):
+    ini = time.time(); r = subprocess.run(['node', os.path.join(RAIZ, 'backup', 'backup.mjs'), *a], env=dict(AMB, **amb), capture_output=True, text=True); return r.returncode, r.stdout + r.stderr, time.time() - ini
+def http(metodo, cam, corpo=None, chave=CHAVE, **cab):
+    h = {'apikey': chave, 'Content-Type': 'application/json', **cab}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(URL + cam, method=metodo, headers=h, data=None if corpo is None else json.dumps(corpo).encode()), timeout=60) as r: return r.status, r.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()
+def tabelas(): return sql("select n.nspname || '.' || c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public','privado') order by 1").split() + ['auth.users', 'auth.identities']
+def digital(): return {t: sql(f"select count(*) || ' ' || coalesce(md5(string_agg(to_jsonb(x)::text, '|' order by to_jsonb(x)::text)), '-') from {t} x") for t in tabelas()}
+def fotos(): return sorted(sql("select name from storage.objects where bucket_id = 'fotos-os'").split('\n')) if sql("select count(*) from storage.objects where bucket_id = 'fotos-os'") != '0' else []
+def baixar(n): return http('GET', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)[1]
+def esvaziar():
+    for n in fotos(): http('DELETE', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)
+    sql("delete from auth.users; truncate " + ', '.join(t for t in tabelas() if t.startswith(('public.', 'privado.'))) + " restart identity cascade")
+
+print('== Backup criptografado ==')
+if '--antes' in sys.argv:  # cópia do banco ainda sem as migrações novas, para provar que ela serve depois da atualização
+    c, s, t = bkp('fazer', os.path.join(TMP, 'antes.icb')); checar(c == 0, 'cópia do banco na estrutura atual da produção', s); print(s); sys.exit(1 if FALHAS else 0)
+A = os.path.join(TMP, 'depois.icb'); antes, fs_ = digital(), fotos(); bytes_ = {n: baixar(n) for n in fs_}; est = sql(open(os.path.join(RAIZ, 'homologacao', 'estrutura.sql'), encoding='utf-8').read())
+c, s, t = bkp('fazer', A); checar(c == 0 and len(fs_) > 0, f'faz a cópia de {len(antes)} tabelas e {len(fs_)} foto(s) em {t:.1f} s', s); print(s)
+checar(digital() == antes, 'fazer a cópia não muda nada no banco')
+bruto = open(A, 'rb').read(); checar(b'Fict' not in bruto and b'operacional' not in bruto and FRASE.encode() not in bruto, 'arquivo ilegível sem a frase')
+checar(FRASE not in s and m[2] not in s.split() and SECRETA not in s, 'nenhuma senha aparece na tela')
+c, s, _ = bkp('conferir', A, BKP_FRASE='uma frase completamente errada'); checar(c != 0 and 'frase errada' in s, 'frase errada não abre', s)
+x = bytearray(bruto); x[len(x) // 2] ^= 1; D = os.path.join(TMP, 'danificado.icb'); open(D, 'wb').write(x); c, s, _ = bkp('restaurar', D); checar(c != 0 and 'danificado' in s, 'um único bit trocado é detectado antes de restaurar', s)
+c, s, _ = bkp('restaurar', A); checar(c != 0 and 'já tem usuários' in s and digital() == antes, 'recusa restaurar por cima de um banco em uso', s)
+c, s, _ = bkp('fazer', A); checar(c != 0 and open(A, 'rb').read() == bruto, 'não sobrescreve um backup existente', s)
+P = os.path.join(TMP, 'aberto'); c, s, _ = bkp('extrair', A, P); linhas = open(os.path.join(P, 'tabela', 'public.sistema_doc.jsonl'), encoding='utf-8').read().split('\n') if c == 0 else []; checar(len(linhas) == 2 and any('V2' in json.loads(l)['valor'] for l in linhas), 'extrai em arquivos legíveis, para recuperar só uma parte', s)
+
+print('== Perda total e restauração =='); esvaziar(); checar(not fotos() and all(v.startswith('0 ') for v in digital().values()), 'tudo apagado (dados, logins e fotos)')
+c, s, t = bkp('restaurar', A); checar(c == 0, f'restaura em {t:.1f} s', s); d = digital(); checar(d == antes, f'{len(d)} tabelas idênticas, linha a linha', {k: (antes[k], d.get(k)) for k in antes if antes[k] != d.get(k)})
+checar(fotos() == fs_ and all(baixar(n) == bytes_[n] for n in fs_), 'fotos idênticas, byte a byte')
+checar(sql(open(os.path.join(RAIZ, 'homologacao', 'estrutura.sql'), encoding='utf-8').read()) == est, 'a estrutura do banco não muda')
+def entra(u):
+    st, b = http('POST', '/functions/v1/admin', {'acao': 'entrar', 'usuario': u, 'senha': SENHAS[u]}); return json.loads(b).get('access_token') if st == 200 else None
+adm, pat = entra('chefe.ficticio'), entra('lanterneiro.ficticio'); checar(adm and pat, 'administrador e pátio entram com as mesmas senhas')
+st, b = http('POST', '/rest/v1/rpc/criar_tarefa', {'p_os': json.loads(sql("select json_agg(id) from (select id from public.os_patio limit 1) x"))[0], 'p_descricao': 'Depois da restauração', 'p_funcao': int(sql('select min(id) from public.funcoes'))}, Authorization='Bearer ' + (adm or '')); checar(st == 200, 'o sistema grava normalmente depois (numeração continua)', b)
+
+if os.path.exists(os.path.join(TMP, 'antes.icb')):
+    print('== Cópia feita ANTES da atualização, restaurada DEPOIS dela =='); esvaziar(); c, s, t = bkp('restaurar', os.path.join(TMP, 'antes.icb')); checar(c == 0, f'restaura em {t:.1f} s', s)
+    checar(sql("select count(*) from public.os_patio") == '30' and entra('chefe.ficticio'), 'OS e login de volta, colunas novas com o valor padrão')
+print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas'); [print(' - ', f) for f in FALHAS]; sys.exit(1 if FALHAS else 0)

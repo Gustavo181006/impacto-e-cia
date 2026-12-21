@@ -8,7 +8,7 @@ on:
       parte:
         description: O que testar
         type: choice
-        options: [tudo, banco, telas]
+        options: [tudo, fase1, completa, telas]
         default: tudo
 concurrency:
   group: homologacao
@@ -17,17 +17,25 @@ permissions:
   contents: read
 jobs:
   banco:
+    # fase1 = exatamente a primeira implantação (três migrações num arquivo, função do servidor que está no ar); completa = com a TV
     if: github.event.repository.private && inputs.parte != 'telas'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        fase: ${{ fromJSON(inputs.parte == 'tudo' && '["fase1","completa"]' || format('["{0}"]', inputs.parte)) }}
     env:
       VERSAO_CLI: 2.122.1
+      HML_FASE1: ${{ matrix.fase == 'fase1' && '1' || '0' }}
+      FUNCAO_NO_AR: fef9c9cc4dc31868f648dbfa3b93df15eb5aec0f
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: Subir o Supabase isolado
         run: |
           mkdir -p "$RUNNER_TEMP/hml" && cp -r supabase "$RUNNER_TEMP/hml/" && cd "$RUNNER_TEMP/hml"
+          [ "$HML_FASE1" = 1 ] && git -C "$GITHUB_WORKSPACE" show "$FUNCAO_NO_AR:supabase/functions/admin/index.ts" > supabase/functions/admin/index.ts
           npx --yes "supabase@$VERSAO_CLI" init --force
           sed -i 's/^project_id = .*/project_id = "homologacao"/' supabase/config.toml
           printf '\n[functions.admin]\nverify_jwt = false\n' >> supabase/config.toml
@@ -37,7 +45,9 @@ jobs:
           echo "CODIGO_INSTALACAO=$CODIGO" | tee supabase/functions/.env >> "$GITHUB_ENV"
           npx "supabase@$VERSAO_CLI" start --exclude studio,logflare,vector,imgproxy,mailpit,supavisor
           npx "supabase@$VERSAO_CLI" status -o env > estado.env; . ./estado.env
-          { echo "HML_URL=$API_URL"; echo "HML_CHAVE=${PUBLISHABLE_KEY:-$ANON_KEY}"; echo "HML_DB=$DB_URL"; echo "HML_CONTEINER=supabase_db_homologacao"; } >> "$GITHUB_ENV"
+          { echo "HML_URL=$API_URL"; echo "HML_CHAVE=${PUBLISHABLE_KEY:-$ANON_KEY}"; echo "HML_DB=$DB_URL"; echo "HML_SECRETA=${SECRET_KEY:-$SERVICE_ROLE_KEY}"; echo "HML_CONTEINER=supabase_db_homologacao"; } >> "$GITHUB_ENV"
+          FRASE=$(openssl rand -hex 20); echo "::add-mask::$FRASE"; echo "HML_FRASE=$FRASE" >> "$GITHUB_ENV"; echo "::add-mask::${SECRET_KEY:-$SERVICE_ROLE_KEY}"
+          ( cd "$GITHUB_WORKSPACE/backup" && npm ci --ignore-scripts --no-audit --no-fund )
           echo "HML_SENHAS=$RUNNER_TEMP/senhas.json" >> "$GITHUB_ENV"
           ( pip install -q playwright && playwright install --with-deps chromium-headless-shell ) > /dev/null 2>&1
       - name: Testar o banco
@@ -45,6 +55,9 @@ jobs:
       - name: Testar as telas reais no banco real
         if: always()
         run: python3 homologacao/teste_navegador.py
+      - name: Ensaiar o backup criptografado e a restauração
+        if: always()
+        run: python3 homologacao/teste_backup.py
       - name: Consumo da máquina
         if: always()
         run: docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'; free -m | head -2; df -h / | tail -1
