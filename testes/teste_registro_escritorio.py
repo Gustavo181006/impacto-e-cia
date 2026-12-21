@@ -13,7 +13,7 @@ OUT = tempfile.gettempdir()
 
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
-socketserver.ThreadingTCPServer.daemon_threads = True
+socketserver.ThreadingTCPServer.daemon_threads = True; socketserver.ThreadingTCPServer.request_queue_size = 128  # a fila padrão (5) derruba arquivos com várias suítes juntas
 srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), functools.partial(Q, directory=SITE)); PORTA = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 LOCAL = f'http://127.0.0.1:{PORTA}'
@@ -219,6 +219,42 @@ with sync_playwright() as pw:
     checar(J("DEMO.cenario()") == 'reduzida', '"Restaurar dados" mantém o cenário escolhido')
     pg.evaluate("DEMO.cenario('completa')"); pg.goto(BASE); pg.wait_for_selector('#lg_u')
     checar(J("DEMO.cenario()") == 'completa', 'volta para a oficina completa')
+
+    print('== 10. Versão anterior / aba antiga não apaga V2 e V2R ==')
+    entrar('demo.admin')
+    antes = J("{a:V2.ativ.length,p:V2.pend.length}")
+    r = A("""(function(){var d=separar(),op=JSON.parse(JSON.stringify(d.operacional||d[0]||d.op)),rs=JSON.parse(JSON.stringify(d.restrito||d[1]||d.rest));delete op.V2;delete rs.V2R;
+      return sb.from('sistema_doc').select('*').then(function(q){var v=q.data[0].versao;return sb.rpc('salvar_sistema',{p_versao:v,p_operacional:op,p_restrito:rs})}).then(function(x){return x.error?x.error.message:'ok'})})()""")
+    doc = A("sb.from('sistema_doc').select('*').then(function(q){var o=q.data.find(function(x){return x.chave==='operacional'}).valor,r=q.data.find(function(x){return x.chave==='restrito'}).valor;return {a:(o.V2&&o.V2.ativ||[]).length,p:(o.V2&&o.V2.pend||[]).length,r:!!r.V2R}})")
+    aud = A("sb.from('auditoria').select('*').then(function(q){return q.data.filter(function(x){return x.acao==='dados_2_0_preservados'}).length})")
+    checar(r == 'ok' and doc['a'] == antes['a'] and doc['p'] == antes['p'] and doc['r'], 'salvar sem V2/V2R (cliente antigo) mantém atividades, pendências e V2R')
+    checar(aud >= 1, 'auditoria registra que os dados da 2.0 foram preservados')
+    # peças: grava com a 2.0, depois salva como a versão anterior (sem os campos novos), com uma chegada alterada
+    r = A("""(function(){
+      function ler(){return sb.from('sistema_doc').select('*').then(function(q){var d={v:q.data[0].versao};q.data.forEach(function(x){d[x.chave]=JSON.parse(JSON.stringify(x.valor))});return d})}
+      function gravar(d){return sb.rpc('salvar_sistema',{p_versao:d.v,p_operacional:d.operacional,p_restrito:d.restrito}).then(function(x){if(x.error)throw Error(x.error.message)})}
+      var id;
+      return ler().then(function(d){var o=d.operacional.OS[0];id=o.id;
+        var b={cod:'—',qtd:1,origem:'Seguradora',chegou:false,chegouEm:null};
+        o.pecas=[Object.assign({nome:'Igual',situ:'pedida',forn:'Fornecedor A',pid:'a'},b),Object.assign({nome:'Igual',situ:'cancelada',forn:'Fornecedor B',pid:'b'},b),Object.assign({nome:'Chega',situ:'pedida',obs:'nota',pid:'c'},b),Object.assign({nome:'Removida',pid:'d'},b)];
+        return gravar(d)}).then(ler).then(function(d){delete d.operacional.V2;delete d.restrito.V2R;
+        d.operacional.OS.forEach(function(o){o.pecas=(o.pecas||[]).map(function(p){var x={cod:p.cod,nome:p.nome,qtd:p.qtd,origem:p.origem};if(p.chegou!==undefined){x.chegou=p.chegou;x.chegouEm=p.chegouEm}return x})});
+        var p=d.operacional.OS[0].pecas;p.splice(3,1);p[2].chegou=true;p.unshift({cod:'—',nome:'Nova',qtd:1,origem:'Oficina'});
+        return gravar(d)}).then(ler).then(function(d){return d.operacional.OS.find(function(o){return o.id===id}).pecas})})()""")
+    checar([p['nome'] for p in r] == ['Nova', 'Igual', 'Igual', 'Chega'] and 'pid' not in r[0], 'peças: inclusão e remoção feitas na versão anterior são respeitadas')
+    checar([(p.get('situ'), p.get('forn'), p.get('pid')) for p in r[1:3]] == [('pedida', 'Fornecedor A', 'a'), ('cancelada', 'Fornecedor B', 'b')], 'peças: situação e fornecedor voltam para a peça certa, mesmo com nomes repetidos')
+    checar(r[3]['chegou'] and 'situ' not in r[3] and r[3].get('obs') == 'nota', 'peças: chegada marcada na versão anterior vence a situação antiga')
+    checar(J("[et({etapa:2,etapaX:11}),et({etapa:8,etapaX:12}),et({etapa:5,etapaX:5}),et({etapa:3})]") == [11, 12, 5, 3], 'etapas da 2.0 continuam valendo quando correspondem à etapa gravada')
+    checar(J("[et({etapa:10,etapaX:11}),et({etapa:6,etapaX:5})]") == [10, 6], 'etapa mudada pela versão anterior (ex.: entregue) prevalece sobre a etapa antiga da 2.0')
+    sair()
+
+    print('== 11. Módulo que não carrega ==')
+    for mod in ('nucleo', 'producao', 'planejamento', 'gestao', 'painel'):
+        c2 = nav.new_context(); p2 = c2.new_page()
+        c2.route('**/*', (lambda m: lambda r: r.continue_() if r.request.url.startswith(LOCAL) and f'v2-{m}.js' not in r.request.url else r.abort())(mod))
+        p2.goto(LOCAL + '/demo/sistema/'); p2.wait_for_timeout(300)
+        checar(p2.locator('#faltou button').count() == 1 and p2.locator('#lg_u').count() == 0 and 'Desenvolvido por Gustavo Ferreira' in p2.inner_text('body'), f'sem v2-{mod}.js: avisa e oferece recarregar, sem abrir pela metade')
+        c2.close()
 
     print('== 9. Isolamento ==')
     ks = J("Object.keys(localStorage)")

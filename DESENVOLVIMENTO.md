@@ -116,13 +116,15 @@ O que precisa de banco e o que não precisa:
 | Planejamento do dia, terminal, cabine, qualidade, peças, seguradoras, parceiros, encerramento, indicadores completos | nenhuma mudança | ligar em Configurações → Módulos (padrão: desligados) |
 | Pátio ver "Aguardando resolução" e o banco recusar iniciar/concluir tarefa impedida | `supabase/pendentes/20261222090000_impedimentos_patio.sql` | sem ela o pátio funciona como hoje (sem bloqueio) |
 | Escritório registrar tarefas do pátio em nome do funcionário; fila offline sem sobrescrever | `supabase/pendentes/20261223090000_registro_escritorio.sql` | depois da anterior; sem ela, atividades só do escritório funcionam |
+| Versão antiga ou aba antiga não apagar os dados da 2.0 | `supabase/pendentes/20261224090000_preservar_v2.sql` | **aplicar primeiro**, antes de publicar o site |
 | Login próprio da TV | `supabase/pendentes/20261221090000_painel_oficina.sql` + publicar a função `admin` | sem ela, só a pré-visualização no escritório |
 
 Passos:
 1. **Backup** (antes de tudo): no SQL Editor do Supabase, `select chave, versao, valor from public.sistema_doc;` e
    `select * from public.os_tarefas;` `select * from public.os_tarefa_eventos;` → exportar em CSV/JSON e guardar fora do Supabase.
-2. **Homologação**: criar um projeto Supabase de teste (gratuito), aplicar `supabase/migrations/` + `supabase/pendentes/`, apontar
+2. **Homologação** (plano completo em `HOMOLOGACAO.md`): criar um projeto Supabase de teste (gratuito), aplicar `supabase/migrations/` + `supabase/pendentes/`, apontar
    uma cópia local do site para ele e repetir os testes da seção "O que depende de banco de homologação".
+   Em produção, aplicar `20261224090000_preservar_v2.sql` antes do passo 3.
 3. **Fase 1**: merge em `main` (publica o site). Os módulos da fase 2 ficam desligados. Fazer o levantamento dos carros.
 4. **Fase 1b** (recomendado logo depois): aplicar a migração de impedimentos do pátio, já validada na homologação.
 5. **Fase 2**: ligar os módulos aos poucos em Configurações → Módulos (primeiro Planejamento, depois Cabine/Peças, etc.).
@@ -132,11 +134,11 @@ Validação depois de cada passo: abrir com o administrador e com um login do p�
 (pátio não consegue iniciar), uma com pendência parcial (só a atividade ligada fica parada) e os números da Central.
 
 ## Reversão
-- **Atenção:** a versão atual (antiga), ao gravar, **descarta** `V2` (atividades, pendências, planos, cabine…) e `V2R`, porque
-  ela só grava as chaves que conhece. Por isso o backup do passo 1 é obrigatório. Os campos novos dentro de cada OS
-  (`etapaX`, `preImpl`, `bloq`…) são mantidos e ignorados; `o.etapa` continua 0–10, então a versão antiga abre tudo.
+- **Atenção:** a versão antiga, ao gravar, descarta `V2`, `V2R` e os campos novos das peças. A migração
+  `20261224090000_preservar_v2.sql` impede isso no banco: aplicá-la **antes** de publicar a 2.0 e revertê-la por último.
+  Mesmo assim o backup do passo 1 é obrigatório. Detalhes em `HOMOLOGACAO.md`, seções 6 e 9.
 - Código: `git revert` do merge em `main` (o GitHub Actions publica a versão anterior).
-- Banco, na ordem inversa: `20261222090000_impedimentos_patio_reverter.sql`, depois `20261221090000_painel_oficina_reverter.sql`.
+- Banco, na ordem inversa: `20261223090000_registro_escritorio_reverter.sql`, `20261222090000_impedimentos_patio_reverter.sql`, depois `20261221090000_painel_oficina_reverter.sql`.
 - Para voltar à 2.0 depois de uma reversão: restaurar `V2`/`V2R` do backup com `jsonb_set` no `valor` de `sistema_doc`
   (fazer na homologação primeiro).
 
@@ -160,7 +162,7 @@ Resultado: sem dupla alocação; o lanterneiro fica na lanternagem; aviso "Sobre
 administrativos fora do planejamento.
 
 ### Testes (20/12/2026)
-- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` 59/0 · `teste_registro_escritorio.py` 58/0.
+- `teste_telas.py` 57/0 · `teste_demo.py` 37/0 · `teste_v2.py` 51/0 · `teste_estabilizacao.py` 59/0 · `teste_registro_escritorio.py` 70/0.
 - Em `teste_v2.py`, a conferência de impedimento parcial passou a considerar também pendência ligada a uma atividade
   (o modelo novo) e foi corrigida (comparava um campo inexistente, então um dos lados sempre passava).
 - SQL novo validado com o analisador do PostgreSQL (pglast). **Não executado em banco.**
@@ -187,7 +189,7 @@ Demonstração: seletor de cenário ("Oficina completa" / "Equipe reduzida": lan
 prepara, montador e desmontador, ajudante geral, dois administrativos, polidores parceiros sob agendamento, sem
 segundo pintor, 8h30 por dia). "Restaurar dados" mantém o cenário.
 
-Testes: `teste_registro_escritorio.py` (58 verificações).
+Testes: `teste_registro_escritorio.py` (70 verificações).
 
 ### O que depende de banco de homologação (não testado de verdade)
 - A migração `20261222090000_impedimentos_patio.sql` rodando num PostgreSQL/Supabase real (sintaxe validada, execução não).
@@ -198,6 +200,12 @@ Testes: `teste_registro_escritorio.py` (58 verificações).
   (inclusive dois aparelhos ao mesmo tempo: o `for update` serializa, mas precisa ser exercitado).
 - A troca da assinatura de `iniciar_tarefa`/`concluir_tarefa` (drop + create) com celulares abertos na versão antiga.
 - Painel da TV com login real (migração do painel + função `admin`).
+
+## Abertura incompleta e testes em paralelo (21/12/2026)
+- Se um módulo da 2.0 não carrega (internet falhou), o sistema mostra "não carregou por completo" com o botão Recarregar, em vez
+  de abrir pela metade.
+- As suítes podem rodar ao mesmo tempo. Falhas intermitentes de `teste_telas.py` vinham da fila de 5 conexões do servidor
+  de teste (arquivos com ERR_CONNECTION_RESET); a fila agora é 128.
 
 ## Manual rápido — administração
 - Central de Produção: comece o dia aqui. Clique em qualquer número para ver os carros. Os números se sobrepõem.

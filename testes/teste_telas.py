@@ -201,7 +201,7 @@ def tratar(route):
 # ---------------- servidor local da pasta site ----------------
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
-socketserver.ThreadingTCPServer.daemon_threads = True
+socketserver.ThreadingTCPServer.daemon_threads = True; socketserver.ThreadingTCPServer.request_queue_size = 128  # a fila padrão (5) derruba arquivos com várias suítes juntas
 srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), functools.partial(Q, directory=SITE)); PORTA = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 BASE = f'http://127.0.0.1:{PORTA}/sistema/'

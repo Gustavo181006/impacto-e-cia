@@ -336,7 +336,8 @@ function outros(o){return sum(o.custos,function(c){return c.valor})}
 function custoTotal(o){return custoPecas(o)+o.mo+outros(o)}
 function lucro(o){return o.cobrado-custoTotal(o)}
 function margem(o){return o.cobrado?lucro(o)/o.cobrado*100:0}
-function et(o){return o.etapaX!=null?o.etapaX:o.etapa} // etapa real (0 a 12)
+// etapa real (0 a 12). A versão anterior só muda "etapa": se etapaX não corresponde mais a ela, vale a etapa gravada
+function et(o){return o.etapaX!=null&&(LEGADO[o.etapaX]!=null?LEGADO[o.etapaX]:o.etapaX)===o.etapa?o.etapaX:o.etapa}
 function nomeEtapa(o){return ETAPAS[et(o)]||'—'}
 function recusada(o){return !!(o.comercial&&o.comercial.situ==='recusado')}
 function naOficina(o){return et(o)!==10&&!(recusada(o)&&o.saida)} // presente fisicamente
@@ -1441,7 +1442,10 @@ function iniciar(sessao){ // sessao: a que acabou de ser criada no login (evita 
 <script src="../modulos/v2-painel.js"></script>
 <script>
 /* ================= Início ================= */
-if(!sb||!window.CONFIG){telaLogin('Não foi possível carregar o sistema. Verifique a conexão com a internet e recarregue a página.')}
+// módulo que não carregou (internet falhou no meio): não abrir o sistema pela metade
+var FALTOU=['V2N','kbMover','salvarCompetencias','salvarChecklists','iniciarPainelTV'].some(function(k){return !window[k]});
+if(FALTOU){document.body.innerHTML='<div id="faltou" style="max-width:420px;margin:18vh auto;padding:24px;text-align:center;font-family:sans-serif"><h2>O sistema não carregou por completo</h2><p>A conexão falhou durante a abertura. Nenhum dado foi alterado.</p><button class="btn p" style="min-height:44px" onclick="location.reload()">Recarregar</button><p style="margin-top:28px;font-size:11px;color:#94a3b8;font-weight:400">Desenvolvido por Gustavo Ferreira</p></div>'}
+else if(!sb||!window.CONFIG){telaLogin('Não foi possível carregar o sistema. Verifique a conexão com a internet e recarregue a página.')}
 else{
  sb.auth.onAuthStateChange(function(ev){if(ev==='SIGNED_OUT'&&USUARIO)telaLogin('Sua sessão terminou. Entre novamente.')});
  chamarServidor({acao:'estado'}).then(function(d){if(d&&d.configurado===false){location.href='../instalacao/';return}return iniciar()}).catch(function(){return iniciar()});
