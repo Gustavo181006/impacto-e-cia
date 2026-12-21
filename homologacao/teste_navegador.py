@@ -106,7 +106,12 @@ with sync_playwright() as pw:
     checar(tv.evaluate("sb.from('sistema_doc').select('*').then(function(r){return (r.data||[]).length})") == 0, 'televisão não lê o documento do sistema')
 
     print('== 5. Página antiga real aberta durante a atualização ==')
-    velha = pagina(ca, 'página antiga'); velha.goto(LOCAL + '/sistema/antiga.html'); velha.wait_for_selector('#nav a', timeout=20000); velha.wait_for_timeout(800)
+    velha = pagina(ca, 'página antiga'); velha.on('console', lambda m: m.type in ('error', 'warning') and print('      [antiga]', m.text[:300])); velha.on('response', lambda r: r.status >= 400 and print('      [antiga] HTTP', r.status, r.url[-120:]))
+    velha.goto(LOCAL + '/sistema/antiga.html')
+    try: velha.wait_for_selector('#nav a', timeout=20000)
+    except Exception:
+        print('      endereço:', velha.url, '\n      tela:', velha.inner_text('body')[:500], '\n      erros:', ERROS[-5:], '\n      estado:', velha.evaluate("JSON.stringify({u:typeof USUARIO==='undefined'?'sem script':USUARIO&&USUARIO.papel,nav:document.querySelectorAll('#nav a').length,login:!!document.querySelector('#login.on'),chaves:Object.keys(localStorage)})")); raise
+    velha.wait_for_timeout(800)
     checar(velha.evaluate("typeof V2==='undefined'"), 'a página antiga não conhece a 2.0')
     alvo = J(adm, "OS.find(function(o){return o.id!==%d&&o.pecas.length>=2&&et(o)<9}).id" % os_)
     adm.evaluate(f"(function(){{var o=getOS({alvo});o.pecas.forEach(function(p,i){{p.situ='pedida';p.chegou=false;p.chegouEm=null;p.forn='Forn '+i;p.pid='z'+i;p.obs='obs '+i}});persistir();return garantirSalvo()}})()")
