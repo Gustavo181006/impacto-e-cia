@@ -2,14 +2,24 @@
 # Não usa segredo, não acessa a produção e não publica nada. Só roda quando alguém clica em "Run workflow".
 # O "if: private" impede que rode no repositório público. Ver HOMOLOGACAO.md.
 name: Homologação
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      parte:
+        description: O que testar
+        type: choice
+        options: [tudo, banco, telas]
+        default: tudo
+concurrency:
+  group: homologacao
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   banco:
-    if: github.event.repository.private
+    if: github.event.repository.private && inputs.parte != 'telas'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       VERSAO_CLI: 2.122.1
     steps:
@@ -31,14 +41,23 @@ jobs:
       - name: Testar o banco
         run: python3 homologacao/teste_banco.py
   telas:
-    if: github.event.repository.private
+    if: github.event.repository.private && inputs.parte != 'banco'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix: { suite: [telas, demo, v2, estabilizacao, registro_escritorio] }
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - run: pip install playwright && playwright install --with-deps chromium
-      - run: python3 demo/gerar_demo.py && python3 testes/teste_${{ matrix.suite }}.py
+      - run: pip install -q playwright && playwright install --with-deps chromium-headless-shell
+      - name: As cinco suítes, ao mesmo tempo
+        run: |
+          python3 demo/gerar_demo.py
+          for t in telas demo v2 estabilizacao registro_escritorio; do
+            ( python3 testes/teste_$t.py > "$RUNNER_TEMP/$t.log" 2>&1; echo $? > "$RUNNER_TEMP/$t.cod" ) &
+          done; wait
+          ruim=0
+          for t in telas demo v2 estabilizacao registro_escritorio; do
+            echo "::group::$t (código $(cat "$RUNNER_TEMP/$t.cod"))"; cat "$RUNNER_TEMP/$t.log"; echo "::endgroup::"
+            echo "$t: $(grep -E '[0-9]+ ok, [0-9]+ falhas' "$RUNNER_TEMP/$t.log")"
+            [ "$(cat "$RUNNER_TEMP/$t.cod")" = 0 ] || ruim=1
+          done
+          exit $ruim
