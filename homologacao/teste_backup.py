@@ -26,7 +26,7 @@ def fotos(): return sorted(sql("select name from storage.objects where bucket_id
 def baixar(n): return http('GET', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)[1]
 def esvaziar():
     for n in fotos(): http('DELETE', f'/storage/v1/object/fotos-os/{n}', chave=SECRETA)
-    sql("delete from auth.users; truncate " + ', '.join(t for t in tabelas() if t.startswith(('public.', 'privado.'))) + " restart identity cascade")
+    sql("truncate " + ', '.join(t for t in tabelas() if t.startswith(('public.', 'privado.'))) + " restart identity cascade; delete from auth.users")
 
 print('== Backup criptografado ==')
 if '--antes' in sys.argv:  # cópia do banco ainda sem as migrações novas, para provar que ela serve depois da atualização

@@ -102,7 +102,7 @@ with sync_playwright() as pw:
 
     print('== 4. Televisão ==')
     if FASE1:
-        op_ = adm.evaluate("(function(){V2.cfg.modulos=Object.assign({},V2.cfg.modulos,{tv:false});page='usuarios';render();return MENU.some(function(m){return m[0]==='tv'})&&V2N.paginaAtiva('tv')})()"); checar(not op_, 'página da televisão fica desligada')
+        op_ = adm.evaluate("(function(){V2.cfg.modulos=Object.assign({},V2.cfg.modulos,{tv:false});render();return MENU.some(function(m){return m[0]==='tv'})&&V2N.paginaAtiva('tv')})()"); checar(not op_, 'página da televisão fica desligada')
         fonte = adm.evaluate("(function(){dlgUsuario();return $('us_papel').innerHTML})()"); checar('Pátio' in fonte and 'Painel' not in fonte, 'novo usuário: o papel da televisão não é oferecido', fonte); adm.evaluate('closeModal()')
     else:
         r = adm.evaluate("rpc('publicar_painel',{p_dados:projecaoPainel()}).then(function(){return 'ok'},function(e){return e.message})"); checar(r == 'ok', 'escritório publica o painel', r)

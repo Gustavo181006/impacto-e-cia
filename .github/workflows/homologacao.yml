@@ -62,7 +62,7 @@ jobs:
         if: always()
         run: docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'; free -m | head -2; df -h / | tail -1
   telas:
-    if: github.event.repository.private && inputs.parte != 'banco'
+    if: github.event.repository.private && (inputs.parte == 'telas' || inputs.parte == 'tudo')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
