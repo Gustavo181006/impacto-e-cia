@@ -509,7 +509,8 @@ function moverEtapa(id,to,motivo){
  o.log=o.log||[];var ult=o.log[o.log.length-1];if(ult&&!ult.fim)ult.fim=agora;else if(!ult)o.log.push({e:from,ini:o.desdeEtapa||null,fim:agora,quem:null});
  o.log.push({e:to,ini:agora,fim:null,quem:quem()});
  if(ORDEM.indexOf(to)>ORDEM.indexOf(from))o.tempos.push(diasEtapa(o));
- o.etapaX=to;o.etapa=LEGADO[to]!=null?LEGADO[to]:to;o.desdeEtapa=new Date(HOJE);o.entregue=to===10?new Date(HOJE):null;
+ var vol=from!==10&&to===10&&o.entregueAnt&&confirm('Este veículo já tinha sido entregue em '+fd(new Date(o.entregueAnt))+'. Manter essa data de entrega?\n\nOK mantém. Cancelar usa a data de hoje.')?new Date(o.entregueAnt):null;if(from===10&&o.entregue)o.entregueAnt=o.entregue;
+ o.etapaX=to;o.etapa=LEGADO[to]!=null?LEGADO[to]:to;o.desdeEtapa=new Date(HOJE);o.entregue=to===10?vol||new Date(HOJE):null;
  o.hist.push({dt:agora,quem:quem(),txt:'Etapa alterada: '+ETAPAS[from]+' → '+ETAPAS[to]+(motivo?' ('+motivo+')':'')});
  logA('▶️','OS '+id+' ('+o.veiculo+') passou para '+ETAPAS[to]);
  refresh();toast('Etapa atualizada: '+ETAPAS[to]);return true;
@@ -549,7 +550,8 @@ function salvarPeca(){
  if(q)MOVS.unshift({dt:new Date(),cod:p.cod,nome:p.nome,tipo:'Entrada',qtd:q,os:os,quem:quem()});
  if(os){var o=getOS(os),qa=Math.min(p.qtd,Math.max(0,parseInt(val('np_qos'))||0));
   if(qa){p.qtd-=qa;o.pecas.push({cod:p.cod,nome:p.nome,qtd:qa,custo:ori==='Oficina'?c:0,origem:ori});MOVS.unshift({dt:new Date(),cod:p.cod,nome:p.nome,tipo:'Saída',qtd:qa,os:os,quem:quem()});o.hist.push({dt:new Date(),quem:quem(),txt:'Peça comprada e aplicada: '+p.nome+' ('+qa+' un.)'})}}
- if(forn&&os&&ori==='Oficina'&&q*c>0){FIN.push({id:finSeq++,t:'p',desc:p.nome+' (OS '+os+')',parte:forn,cat:'Peças',os:os,valor:q*c,venc:parseD(val('np_venc'))||d(15),pag:null,forma:'Boleto'})}
+ if(forn&&os&&ori==='Oficina'&&q*c>0){var usa=Math.min(q,Math.max(0,parseInt(val('np_qos'))||0)),pagar=function(dsc,v,x){if(v>0)FIN.push(Object.assign({id:finSeq++,t:'p',desc:dsc,parte:forn,cat:'Peças',os:null,valor:Math.round(v*100)/100,venc:parseD(val('np_venc'))||d(15),pag:null,forma:'Boleto'},x))};
+  pagar(p.nome+' (OS '+os+')',usa*c,{os:os});pagar(p.nome+' (ficou no estoque)',(q-usa)*c,{varios:true,direto:true})} // o que ficou no estoque vira custo só quando for aplicado
  logA('📦','Peça '+p.nome+' cadastrada/comprada ('+q+' un.)');closeDlg();refresh();toast('Salvo com sucesso');
 }
 function dlgMov(){if(!ESTOQUE.length)return toast('Cadastre uma peça antes de movimentar o estoque.',1);showDlg('Movimentar estoque','<div class="fg">'+fld('Peça *','<select id="mv_pec">'+ESTOQUE.map(function(p){return '<option value="'+p.cod+'">'+esc(p.nome)+' ('+p.qtd+' un.)</option>'}).join('')+'</select>',1)+fld('Tipo','<select id="mv_tipo"><option>Entrada</option><option>Saída</option></select>')+fld('Quantidade *','<input type="number" id="mv_qtd" min="1" value="1">')+fld('OS vinculada (saída)','<select id="mv_os">'+osOpts('',1)+'</select>',1)+'</div><p class="sm mu">Uma saída vinculada a uma OS soma ao custo de peças do veículo.</p>','<button class="btn p" onclick="salvarMov()">Registrar</button>')}

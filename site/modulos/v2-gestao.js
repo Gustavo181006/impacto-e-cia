@@ -217,7 +217,7 @@ window.dlgAgParc = function (osId, id) {
   if (!parc.length) return toast('Cadastre um parceiro primeiro (Equipe → Competências → tipo Parceiro)', 1);
   showDlg(g ? 'Agendamento' : 'Agendar parceiro', '<div class="fg">' + fld('Parceiro', '<select id="ap_f">' + parc.map(function (f) { return '<option value="' + f.id + '"' + (g && g.func === f.id ? ' selected' : '') + '>' + esc(f.nome) + '</option>'; }).join('') + '</select>') +
     fld('Data *', '<input type="date" id="ap_d" value="' + (g ? g.data : '') + '">') + fld('Horas combinadas *', '<input id="ap_h" inputmode="decimal" value="' + (g ? String(g.horas).replace('.', ',') : '') + '">') +
-    fld('Veículo', '<select id="ap_os"><option value="">—</option>' + OS.filter(naOficina).map(function (o) { return '<option value="' + o.id + '"' + ((g ? g.os : osId) === o.id ? ' selected' : '') + '>OS ' + o.id + ' · ' + esc(o.veiculo) + '</option>'; }).join('') + '</select>') +
+    fld('Veículo', '<select id="ap_os"><option value="">—</option>' + OS.filter(function (o) { return naOficina(o) || (g && g.os === o.id); }).map(function (o) { return '<option value="' + o.id + '"' + ((g ? g.os : osId) === o.id ? ' selected' : '') + '>OS ' + o.id + ' · ' + esc(o.veiculo) + '</option>'; }).join('') + '</select>') +
     fld('Serviço', '<input id="ap_s" value="' + esc(g ? g.servico : 'Polimento') + '">') + fld('Situação', '<select id="ap_si">' + opts(['agendado', 'confirmado', 'feito', 'cancelado'], g ? g.situ : 'agendado') + '</select>') +
     fld('Valor combinado (R$)', '<input id="ap_v" inputmode="decimal" value="' + (v.valor ? String(v.valor).replace('.', ',') : '') + '">') +
     (v.fin ? '<p class="f sm mu">Já lançado no financeiro.</p>' : '<label class="f chk"><input type="checkbox" id="ap_fin"> Lançar como conta a pagar</label>') + '</div>',
@@ -230,7 +230,7 @@ window.salvarAgParc = function (id) {
   if (dup && !confirm('Este parceiro já tem agendamento neste dia. Salvar mesmo assim?')) return;
   Object.assign(g, { func: +val('ap_f'), data: val('ap_d'), horas: h, os: val('ap_os') ? +val('ap_os') : null, servico: val('ap_s'), situ: val('ap_si') }); N.hist(g, id ? 'Alterado' : 'Agendado');
   if (!id) V2.agParc.push(g);
-  V2R.parc = V2R.parc || {}; var vv = parseFloat(val('ap_v').replace(/\./g, '').replace(',', '.')) || 0, reg = V2R.parc[g.id] || {}; reg.valor = vv;
+  V2R.parc = V2R.parc || {}; var vv = val('ap_v') ? N.fin.num(val('ap_v')) || 0 : 0, reg = V2R.parc[g.id] || {}; reg.valor = vv; if (val('ap_v') && vv === 0) reg.zero = true; else delete reg.zero;
   if ($('ap_fin') && $('ap_fin').checked && vv > 0) { var f = { id: finSeq++, t: 'p', desc: (g.servico || 'Serviço de parceiro') + (g.os ? ' (OS ' + g.os + ')' : ''), parte: N.nomeFunc(g.func), cat: 'Parceiros', os: g.os, valor: vv, venc: parseD(g.data), pag: null, forma: 'PIX' }; if (g.os) { N.fin.somarCusto(getOS(g.os), 'outros', vv); f.somou = vv; } FIN.push(f); reg.fin = f.id; }
   V2R.parc[g.id] = reg; if (g.os) getOS(g.os).hist.push({ dt: new Date(), quem: quem(), txt: 'Parceiro ' + N.nomeFunc(g.func) + ': ' + g.situ + ' para ' + fd(parseD(g.data)) });
   closeDlg(); refresh(); toast('Agendamento salvo');
