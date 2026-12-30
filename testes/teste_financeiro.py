@@ -51,7 +51,7 @@ with sync_playwright() as pw:
     def aberto(): return J("$('dlg').classList.contains('on')")
 
     pg.goto(BASE); pg.wait_for_selector('#lg_u'); pg.evaluate('DEMO.restaurar()'); entrar('demo.admin')
-    X('persistir=function(){}')  # os cenários abaixo ficam só na memória
+    X('clearTimeout(tSalvar);persistir=function(){}')  # os cenários abaixo ficam só na memória
 
     print('== Cálculo por veículo ==')
     zerar(); nova(1, 'Particular', 10000, None, '2026-03-10')
@@ -225,7 +225,10 @@ with sync_playwright() as pw:
     zerar(); nova(1, 'Particular', 5000, {'aprovado': 5000}, '2026-03-12'); desp(cat='Peças de veículos', os=1, valor='300', venc='2026-03-15', somar=True); X("dlgPagar(FIN[0].id)"); pg.fill('#pg_v', '350'); X("salvarPagar(FIN[0].id);desfazerPag(FIN[0].id)"); a = ap(); checar([a['bruto'], a['desp'], a['pagos'], J('FIN.length')] == [4700, 0, 0, 1], 'desfazer pagamento com juros tira também os juros', a)
     zerar(); desp(cat='Água', valor='', venc='2026-03-10', mes='2026-03'); X("dlgPagar(FIN[0].id)"); pg.fill('#pg_v', '90'); X("salvarPagar(FIN[0].id);desfazerPag(FIN[0].id)"); checar(J("[FIN[0].semValor,FIN[0].pag]") == [True, None], 'conta sem valor volta a "sem valor" ao desfazer', J('FIN'))
 
-    pg.goto(BASE); pg.wait_for_selector('#nav a'); pg.wait_for_timeout(300); X('persistir=function(){}')
+    # os cenários acima não podem vazar para as telas: volta aos dados da demonstração (a gravação agendada antes do congelamento é cancelada)
+    pg.evaluate('clearTimeout(tSalvar);DEMO.restaurar()'); pg.wait_for_timeout(300); pg.goto(BASE); pg.wait_for_selector('#nav a,#lg_u')
+    if pg.query_selector('#lg_u'): entrar('demo.admin')
+    pg.wait_for_timeout(300); X('clearTimeout(tSalvar);persistir=function(){}'); checar(J('OS.length') > 10, 'dados da demonstração de volta para conferir as telas', J('OS.length'))
     print('== Telas ==')
     X("var c=document.createElement('style');c.textContent='.toast{display:none!important}*{animation:none!important;transition:none!important}';document.head.append(c)")
     for w, h in ((1366, 800), (390, 844), (360, 740)):
