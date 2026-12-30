@@ -1,0 +1,30 @@
+# O plano gratuito do Supabase pausa o projeto após cerca de 7 dias com pouco uso, e aí ninguém consegue entrar.
+# Três vezes por dia esta rotina faz algumas consultas reais ao banco (só pergunta "o sistema está configurado?"; não lê
+# nem grava dado da oficina) e falha se o servidor não responder. O GitHub avisa a falha por e-mail.
+# Não usa segredo. O GitHub desliga agendamentos após 60 dias sem alterações no repositório: basta religar na aba Actions.
+name: Manter o servidor no ar
+on:
+  schedule:
+    - cron: '17 9,15,21 * * *' # 6h17, 12h17 e 18h17 em Brasília
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/manter-no-ar.yml']
+permissions:
+  contents: read
+jobs:
+  verificar:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: O servidor e o banco respondem?
+        run: |
+          URL=$(grep -oE 'https://[a-z0-9]+\.supabase\.co' site/config.js | head -1); bons=0
+          for i in 1 2 3 4 5 6; do
+            r=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -d '{"acao":"estado"}' "$URL/functions/v1/admin" || true)
+            if echo "$r" | grep -q '"configurado":true'; then bons=$((bons+1)); fi; sleep 5
+          done
+          echo "$bons de 6 consultas respondidas"
+          [ "$bons" -ge 4 ] || { echo "::error::O servidor da oficina não responde. Veja no painel do Supabase se o projeto impacto-e-cia está pausado (Resume project)."; exit 1; }
