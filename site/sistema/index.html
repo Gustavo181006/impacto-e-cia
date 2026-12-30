@@ -1502,6 +1502,7 @@ function iniciar(sessao,renovou){ // sessao: a que acabou de ser criada no login
   });
  }).catch(function(e){
   if(SAINDO)return;
+  console.warn('Abertura do sistema interrompida:',e&&(e.code||e.name),e&&e.message);
   if(!temSessao())return telaLogin(erroAmigavel(e));
   // token recusado pelo banco: renova uma vez; se o servidor disser que a sessão acabou, volta ao login
   if(!renovou&&e&&(e.status===401||/^PGRST30/.test(e.code||'')))return sb.auth.refreshSession().then(function(r){if(!r.error)return iniciar(null,true);if(temSessao())telaIndisponivel();else telaLogin('Sua sessão terminou. Entre novamente.')});
