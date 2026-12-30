@@ -82,6 +82,7 @@ with sync_playwright() as pw:
     X("dlgPagar(200)"); pg.evaluate('salvarPagar(200)'); checar(J("[V2N.fin.pendente(getOS(5)),V2N.fin.recebido(getOS(5))]") == [0, 7000], 'quitar a parcela prevista zera o pendente')
 
     print('== Formulário do orçamento ==')
+    zerar(); nova(1, 'Particular', 5000, None, None); X("dlgOrc(1);$('oc_pcus').focus()"); pg.wait_for_timeout(250); checar(J("document.activeElement.id") == 'oc_pcus', 'abrir o formulário não tira o cursor de quem já está digitando em outro campo'); X('closeDlg();dlgOrc(1)'); pg.wait_for_timeout(250); checar(J("$('dlgBox').contains(document.activeElement)"), 'sem ninguém digitando, o cursor vai para o primeiro campo'); X('closeDlg()')
     zerar(); nova(1, 'Porto Seguro', 5000, None, None); X('dlgOrc(1)')
     for i, t in (('#oc_apr', '6.000,00'), ('#oc_pseg', '1000'), ('#oc_fra', '800'), ('#oc_pcus', '1234.56'), ('#oc_rec', '800,00')): pg.fill(i, t)
     pg.select_option('#oc_inc', 'sim'); t = pg.inner_text('#orcRes'); checar('5.000,00' in t and '3.765,44' in t, 'prévia calcula ao digitar', t); pg.evaluate('salvarOrc(1)')
