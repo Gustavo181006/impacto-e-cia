@@ -383,7 +383,9 @@ window.dlgRecusa = function (id) {
     '<button class="btn p" onclick="salvarRecusa(' + id + ')">Registrar recusa</button>');
 };
 window.salvarRecusa = function (id) {
-  var o = getOS(id); o.comercial = { situ: 'recusado', dt: new Date(), motivo: val('rc_mot') }; if ($('rc_saiu').checked) o.saida = new Date();
+  var o = getOS(id), F = N.fin;
+  if (F && (F.dataFat(o) || F.recebido(o) > 0) && !confirm((F.dataFat(o) ? 'Esta OS está faturada em ' + fd(F.dataFat(o)) + ': a recusa tira o valor do faturamento. ' : '') + (F.recebido(o) > 0 ? 'Há ' + brl(F.recebido(o)) + ' recebido: se for devolver, registre em Financeiro → Dono e transferências. ' : '') + 'Continuar?')) return;
+  o.comercial = { situ: 'recusado', dt: new Date(), motivo: val('rc_mot') }; if ($('rc_saiu').checked) o.saida = new Date();
   o.hist.push({ dt: new Date(), quem: quem(), txt: 'Orçamento recusado' + (val('rc_mot') ? ': ' + val('rc_mot') : '') }); closeDlg(); refresh(); toast('Recusa registrada');
 };
 window.desfazerRecusa = function (id) { var o = getOS(id); o.comercial = null; o.saida = null; o.hist.push({ dt: new Date(), quem: quem(), txt: 'Recusa desfeita' }); refresh(); toast('Recusa desfeita'); };

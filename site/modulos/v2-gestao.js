@@ -352,11 +352,11 @@ N.registrarPagina('indicadores', 'Indicadores', 1, function () {
     ind('Seguradora: faturamento → recebimento', tRec.length ? media(tRec).toFixed(0) + ' dias' : null, tRec.length, 'Média de dias corridos entre faturar e receber.', 'Seguradoras', rec) +
     ind('Cabine: real ÷ previsto', cabs.length ? Math.round(media(cabs.map(function (r) { return duracaoReal(r) / ((dt(r.fim) - dt(r.ini)) / 36e5); })) * 100) + '%' : null, cabs.length, 'Duração real ÷ duração reservada das pinturas com início e fim reais registrados.', 'Cabine de pintura', cabs.map(function (r) { return getOS(r.os); }).filter(Boolean)) + '</div>';
   // financeiro (só escritório)
-  var F = N.fin, fat = entregues.filter(function (o) { return F.receita(o) != null; }), semCusto = entregues.filter(function (o) { return !F.completo(o); });
+  var F = N.fin, fat = OS.filter(function (o) { var d = F.dataFat(o); return d && noPeriodo(d, ini, fim) && F.receita(o) != null; }), semCusto = entregues.filter(function (o) { return !F.completo(o); });
   var rtc = 0; Object.keys(V2R.retrab || {}).forEach(function (k) { var r = V2.retrab.find(function (x) { return String(x.id) === k; }); if (r && noPeriodo(r.dt, ini, fim) && !V2R.retrab[k].jaNaOS) rtc += +V2R.retrab[k].valor || 0; });
   h += '<h2 class="sec">Financeiro</h2><div class="ind-grid">' +
-    ind('Faturado (entregues)', brl(sum(fat, F.receita)), fat.length, 'Receita da oficina nas OS entregues no período, sem as peças fornecidas pela seguradora.', 'Ficha da OS (valores)', fat) +
-    ind('Lucro dos entregues', semCusto.length ? null : brl(sum(fat, F.lucro)), semCusto.length ? 0 : fat.length, semCusto.length ? '<b>Não calculado:</b> ' + plural(semCusto.length, 'OS entregue está', 'OS entregues estão') + ' com valores faltando. Complete em Financeiro → Pendências.' : 'Receita − (peças compradas + outros custos diretos) das OS entregues. Cada custo é contado uma vez.', 'Ficha da OS (custos)', semCusto.length ? semCusto : fat) +
+    ind('Faturado', brl(sum(fat, F.receita)), fat.length, 'Receita da oficina nas OS faturadas no período (por padrão, na entrega), sem as peças fornecidas pela seguradora.', 'Ficha da OS (valores)', fat) +
+    ind('Lucro dos entregues', semCusto.length ? null : brl(sum(entregues.filter(function (o) { return F.receita(o) != null; }), F.lucro)), semCusto.length ? 0 : fat.length, semCusto.length ? '<b>Não calculado:</b> ' + plural(semCusto.length, 'OS entregue está', 'OS entregues estão') + ' com valores faltando. Complete em Financeiro → Pendências.' : 'Receita − (peças compradas + outros custos diretos) das OS entregues. Cada custo é contado uma vez.', 'Ficha da OS (custos)', semCusto.length ? semCusto : fat) +
     ind('Custo de retrabalho', rtc ? brl(rtc) : brl(0), rts.length, 'Material informado nos retrabalhos do período, exceto os marcados como “já lançado na OS ou no financeiro”.', 'Qualidade → retrabalhos (escritório)') + '</div>';
   return h;
 });

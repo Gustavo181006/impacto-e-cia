@@ -179,8 +179,8 @@ function catF(f) { return f.t === 'p' ? catDe(f) : f.os ? 'OS ' + f.os : 'Receit
 function fonte(k) {
   var R = apurar(), r = R.I.rot, perda = function (o) { return linhaOS(o, -custoRec(o), 'orçamento recusado: custo já gasto'); }, neg = function (l) { l.forEach(function (x) { x.v = -x.v; }); return l; };
   if (k.indexOf('cat:') === 0) { var c = k.slice(4); return { t: c + ' · ' + r, e: 'Despesas desta categoria, pelo mês de competência.', l: R.desp.filter(function (f) { return catDe(f) === c; }).map(linhaF) }; }
-  if (k.indexOf('pg:') === 0) { var q = k.slice(3), x = prazos()[q]; return { t: NOME_PRAZO[q], e: 'Contas em aberto, incluindo as já vencidas.', l: x.l.map(linhaF) }; }
-  if (k.indexOf('prev:') === 0) { var P = previsao(+k.slice(5)); return { t: 'Previsão para ' + P.n + ' dias', e: 'Saldo de hoje, mais o que há previsto a receber, menos o que vence (incluindo vencidas). É estimativa.', l: (P.saldo.v == null ? [] : [{ v: P.saldo.v, t: 'Dinheiro disponível hoje', s: P.saldo.inf ? 'saldo conferido' : 'calculado pelos lançamentos' }]).concat(P.rec.map(function (x) { return linhaPrev(x, 1); }), neg(P.pag.map(linhaF)), P.sal.map(function (x) { return { v: -x.v, t: 'Salário — ' + x.f.nome, s: nomeMes(x.m) + ', ainda não lançado' }; })) }; }
+  if (k.indexOf('pg:') === 0) { var q = k.slice(3), x = prazos()[q]; return { t: NOME_PRAZO[q], e: 'Contas em aberto, incluindo as já vencidas.', l: x.l.map(linhaF).concat(x.sal.map(linhaSal)) }; }
+  if (k.indexOf('prev:') === 0) { var P = previsao(+k.slice(5)); return { t: 'Previsão para ' + P.n + ' dias', e: 'Saldo de hoje, mais o que há previsto a receber, menos o que vence (incluindo vencidas). É estimativa.', l: (P.saldo.v == null ? [] : [{ v: P.saldo.v, t: 'Dinheiro disponível hoje', s: P.saldo.inf ? 'saldo conferido' : 'calculado pelos lançamentos' }]).concat(P.rec.map(function (x) { return linhaPrev(x, 1); }), neg(P.pag.map(linhaF)), neg(P.sal.map(linhaSal))) }; }
   switch (k) {
     case 'afat': var AF = OS.filter(function (o) { return entregue(o) && !faturado(o); }); return { t: 'Entregues, a faturar', e: 'Veículos entregues que você marcou como ainda não faturados.', l: AF.map(function (o) { var y = linhaOS(o, receita(o) || 0); y.sem = receita(o) == null; return y; }) };
     case 'adiant': return { t: 'Recebido antes de faturar', e: 'Dinheiro que já entrou de veículos ainda não faturados. Está no caixa, mas não no faturamento.', l: OS.filter(function (o) { return !recusada(o) && !faturado(o) && recebidoOS(o) > 0; }).map(function (o) { return linhaOS(o, recebidoOS(o)); }) };
@@ -403,23 +403,27 @@ window.fichaFin = function (o) {
   return h;
 };
 
+function aoReabrir(o) { if (campo(o, 'fat') || recusada(o) || aprovado(o) == null || !o.entregue || isoD(o.entregue) >= isoD(HOJE)) return; var b = base(); b.os[o.id] = Object.assign({ orcado: orcado(o) }, b.os[o.id], { fat: 'data', fatDt: new Date(o.entregue) }); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Faturamento mantido em ' + fd(new Date(o.entregue)) }); }
 window.finFaturar = function (id) { var o = getOS(id), b = base(); if (!confirm('Contar a OS ' + id + ' como faturada hoje (' + fd(HOJE) + ')?')) return; b.os[id] = Object.assign({ orcado: orcado(o) }, b.os[id], { fat: 'data', fatDt: new Date(HOJE) }); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Faturado em ' + fd(HOJE) }); refresh(); toast('Faturado'); };
-function compHtml(o) { var l = (fo(o) || {}).compl || []; return l.length ? '<div class="flista">' + l.map(function (c, i) { return '<div class="fl"><span><b>Complemento: ' + esc(c.desc || 'sem descrição') + '</b><small>' + fd(new Date(c.dt)) + ' · ' + (c.apr ? 'aprovado' : 'aguardando aprovação') + '</small></span><span class="fv">' + brl(c.v) + '</span>' + (c.apr ? '' : '<button class="btn sm" onclick="aprovarCompl(' + o.id + ',' + i + ')">Aprovar</button>') + '</div>'; }).join('') + '</div>' : ''; }
+function compHtml(o) { var l = (fo(o) || {}).compl || []; return l.length ? '<div class="flista">' + l.map(function (c, i) { return '<div class="fl"><span><b>Complemento: ' + esc(c.desc || 'sem descrição') + '</b><small>' + fd(new Date(c.dt)) + ' · ' + (c.apr ? 'aprovado' : 'aguardando aprovação') + '</small></span><span class="fv">' + brl(c.v) + '</span>' + (c.apr ? '' : '<button class="btn sm" onclick="aprovarCompl(' + o.id + ',' + i + ')">Aprovar</button><button class="btn sm" onclick="retirarCompl(' + o.id + ',' + i + ')">Retirar</button>') + '</div>'; }).join('') + '</div>' : ''; }
 window.dlgCompl = function (id) {
   var o = getOS(id); showDlg('Complemento de orçamento · OS ' + id, '<p class="sm mu" style="margin-top:0">Serviço que apareceu depois. O valor é somado ao orçamento, sem apagar o que já existe.</p><div class="fg">' + fld('Valor do complemento (R$) *', '<input id="cp_v" inputmode="decimal" placeholder="0,00">') + fld('O que é (opcional)', '<input id="cp_d" maxlength="80">') + (ehSeg(o) && campo(o, 'segIncl') !== 'nao' ? fld('Peças da seguradora dentro deste valor (R$)', '<input id="cp_p" inputmode="decimal" placeholder="0,00">') : '') + '<label class="f chk full"><input type="checkbox" id="cp_a"' + (aprovado(o) != null ? ' checked' : '') + '> Já foi aprovado</label></div>', '<button class="btn p" onclick="salvarCompl(' + id + ')">Somar complemento</button>');
 };
 function somaCompl(o, c) { // soma um complemento aprovado ao valor aprovado
-  var f = base().os[o.id]; f.aprovado = c2((f.aprovado || 0) + c.v); if (c.p) { f.pecasSeg = c2((f.pecasSeg || 0) + c.p); if (!f.segIncl) f.segIncl = 'sim'; } o.cobrado = f.aprovado; c.apr = true;
+  var f = base().os[o.id]; if (orcado(o) != null) f.orcado = c2(orcado(o) + c.v); f.aprovado = c2((f.aprovado || 0) + c.v); if (c.p) { f.pecasSeg = c2((f.pecasSeg || 0) + c.p); if (!f.segIncl) f.segIncl = 'sim'; } o.cobrado = f.aprovado; c.apr = true;
 }
+function pecasEmAberto(o, c) { if (!c.p || !(semValorSeg(o) || (campo(o, 'pecasSeg') > 0 && !campo(o, 'segIncl')))) return false; toast('Antes, informe em Valores o total das peças da seguradora deste orçamento', 1); return true; }
 function avisaMes(o) { var d = dataFat(o); return !d || ym(d) === mesAtual() || confirm('Esta OS foi faturada em ' + nomeMes(ym(d)) + '. O complemento vai aumentar o faturamento daquele mês. Continuar?'); }
 window.salvarCompl = function (id) {
   var o = getOS(id), v = ler('cp_v'), p = $('cp_p') ? ler('cp_p') : null, apr = $('cp_a').checked, b = base(); if (!(v > 0)) return toast('Informe o valor do complemento', 1); if (p != null && !(p >= 0 && p <= v)) return toast('As peças não podem passar do valor do complemento', 1);
   if (apr && aprovado(o) == null) return toast('Informe primeiro o valor aprovado do orçamento', 1); if (apr && !avisaMes(o)) return;
-  var f = b.os[id] = b.os[id] || { orcado: orcado(o) }; if (orcado(o) != null) f.orcado = c2(orcado(o) + v);
+  if (apr && pecasEmAberto(o, { p: p })) return;
+  var f = b.os[id] = b.os[id] || { orcado: orcado(o) };
   var c = { dt: new Date(HOJE), v: c2(v), p: p ? c2(p) : null, desc: val('cp_d'), apr: false }; (f.compl = f.compl || []).push(c); if (apr) somaCompl(o, c);
   o.hist.push({ dt: new Date(), quem: quem(), txt: 'Complemento de orçamento: ' + brl(v) }); logA('💰', 'Complemento de ' + brl(v) + ' na OS ' + id); closeDlg(); refresh(); toast(apr && custoPecasOS(o) != null ? 'Somado. Confira se o custo das peças mudou.' : 'Complemento somado');
 };
-window.aprovarCompl = function (id, i) { var o = getOS(id), c = base().os[id].compl[i]; if (!c || c.apr) return; if (aprovado(o) == null) return toast('Informe primeiro o valor aprovado do orçamento', 1); if (!avisaMes(o) || !confirm('Aprovar o complemento de ' + brl(c.v) + '?')) return; somaCompl(o, c); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Complemento aprovado: ' + brl(c.v) }); refresh(); toast('Complemento aprovado'); };
+window.retirarCompl = function (id, i) { var o = getOS(id), l = base().os[id].compl, c = l[i]; if (!c || c.apr || !confirm('Retirar o complemento de ' + brl(c.v) + ', não aprovado?')) return; l.splice(i, 1); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Complemento não aprovado retirado: ' + brl(c.v) }); refresh(); toast('Complemento retirado'); };
+window.aprovarCompl = function (id, i) { var o = getOS(id), c = base().os[id].compl[i]; if (!c || c.apr) return; if (aprovado(o) == null) return toast('Informe primeiro o valor aprovado do orçamento', 1); if (pecasEmAberto(o, c) || !avisaMes(o) || !confirm('Aprovar o complemento de ' + brl(c.v) + '?')) return; somaCompl(o, c); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Complemento aprovado: ' + brl(c.v) }); refresh(); toast('Complemento aprovado'); };
 
 /* ================= dinheiro que não é receita nem despesa ================= */
 var MOVS_CX = { aporte: ['Aporte do dono (entra dinheiro)', 'e', 'Aporte do dono'], retirada: ['Retirada do dono (sai dinheiro)', 's', 'Retirada do dono'], devol: ['Devolução a um cliente (sai dinheiro)', 's', 'Devolução ao cliente'], transf: ['Transferência entre contas da oficina', 't', 'Transferência entre contas'] };
@@ -437,17 +441,20 @@ window.excluirMov = function (id) { var i = CAIXA.findIndex(function (x) { retur
 
 /* ================= quanto pagar e previsão de saldo ================= */
 function maisDias(n) { var x = new Date(HOJE); x.setDate(x.getDate() + n); x.setHours(23, 59, 59, 999); return x; }
+function salFaltando(lim) { var l = [], prim = inicioDados(); [somaMes(mesAtual(), -1), mesAtual()].forEach(function (m) { var pula = base().cfg.pulaFolha || []; if (m >= prim && vencFolha(m) <= lim) folhaFaltando(m).forEach(function (f) { if (pula.indexOf(f.id + '|' + m) < 0) l.push({ f: f, m: m, v: f.salario }); }); }); return l; }
+function linhaSal(x) { return { v: x.v, t: 'Salário — ' + x.f.nome, s: nomeMes(x.m) + ', ainda não lançado' }; }
 function prazos() { // até quando, sempre incluindo o que já venceu
   var dom = maisDias((7 - HOJE.getDay()) % 7), fim = diaNoMes(mesAtual(), 31); fim.setHours(23, 59, 59, 999);
-  var ab = aPagar().l, ate = function (d) { var l = ab.filter(function (f) { return new Date(f.venc) <= d; }); return { l: l.sort(function (a, b) { return a.venc - b.venc; }), v: c2(sum(l, function (f) { return f.valor; })), venc: l.filter(function (f) { return new Date(f.venc) < HOJE; }).length, sem: l.filter(function (f) { return f.semValor; }).length }; };
+  var ab = aPagar().l, ate = function (d) { var l = ab.filter(function (f) { return new Date(f.venc) <= d; }); var sal = salFaltando(d); return { l: l.sort(function (a, b) { return a.venc - b.venc; }), sal: sal, v: c2(sum(l, function (f) { return f.valor; }) + sum(sal, function (x) { return x.v; })), venc: l.filter(function (f) { return new Date(f.venc) < HOJE; }).length, sem: l.filter(function (f) { return f.semValor; }).length }; };
   return { hoje: ate(maisDias(0)), semana: ate(dom), mes: ate(fim) };
 }
 var NOME_PRAZO = { hoje: 'Pagar hoje', semana: 'Pagar até domingo', mes: 'Pagar até o fim do mês' };
-function cartoesPrazo() { var P = prazos(); return '<div class="kpis k3">' + Object.keys(NOME_PRAZO).map(function (k) { var x = P[k]; return fk(NOME_PRAZO[k], brl(x.v), x.venc ? 'bad' : x.v ? 'warn' : 'ok', plural(x.l.length, 'conta', 'contas') + (x.venc ? ' · ' + x.venc + ' vencida' + (x.venc > 1 ? 's' : '') : '') + (x.sem ? ' · ' + x.sem + ' sem valor' : ''), 'pg:' + k); }).join('') + '</div>'; }
-function saldoCalc() { return c2(SALDO_INI + sum(movs().filter(function (m) { return m.dt <= maisDias(0); }), function (m) { return m.v; })); }
+function cartoesPrazo() { var P = prazos(); return '<div class="kpis k3">' + Object.keys(NOME_PRAZO).map(function (k) { var x = P[k]; return fk(NOME_PRAZO[k], brl(x.v), x.venc ? 'bad' : x.v ? 'warn' : 'ok', plural(x.l.length, 'conta', 'contas') + (x.sal.length ? ' + ' + plural(x.sal.length, 'salário não lançado', 'salários não lançados') : '') + (x.venc ? ' · ' + x.venc + ' vencida' + (x.venc > 1 ? 's' : '') : '') + (x.sem ? ' · ' + x.sem + ' sem valor' : ''), 'pg:' + k); }).join('') + '</div>'; }
+function movDia(teste) { return c2(sum(movs().filter(function (m) { return m.dt <= maisDias(0) && teste(isoD(m.dt)); }), function (m) { return m.v; })); }
 function saldoHoje() { // dinheiro que existe agora; null = nunca informado (não se inventa)
-  var calc = saldoCalc(), aj = base().cfg.saldoAj;
-  return aj != null ? { v: c2(calc + aj), inf: true } : SALDO_INI ? { v: calc, inf: false } : { v: null, inf: false };
+  var c = base().cfg;
+  if (c.saldoVal != null) { var d = isoD(new Date(c.saldoDt)); return { v: c2(c.saldoVal + movDia(function (x) { return x > d; }) + movDia(function (x) { return x === d; }) - c.saldoMesmo), inf: true }; }
+  return SALDO_INI ? { v: c2(SALDO_INI + movDia(function () { return true; })), inf: false } : { v: null, inf: false };
 }
 function previstos() { // recebimentos esperados, cada valor uma vez
   var l = [];
@@ -463,7 +470,7 @@ function previsao(n) {
   var lim = maisDias(n), ini = new Date(HOJE); ini.setHours(0, 0, 0, 0);
   var rec = previstos(), P = { n: n, saldo: saldoHoje(), rec: rec.filter(function (x) { return x.dt && x.dt >= ini && x.dt <= lim; }), atras: rec.filter(function (x) { return x.dt && x.dt < ini; }), semData: rec.filter(function (x) { return !x.dt; }) };
   P.pag = aPagar().l.filter(function (f) { return new Date(f.venc) <= lim; }); P.semValor = P.pag.filter(function (f) { return f.semValor; }).length;
-  P.sal = []; var prim = inicioDados(); [somaMes(mesAtual(), -1), mesAtual()].forEach(function (m) { if (m >= prim && vencFolha(m) <= lim) folhaFaltando(m).forEach(function (f) { P.sal.push({ f: f, m: m, v: f.salario }); }); });
+  P.sal = salFaltando(lim);
   P.vRec = c2(sum(P.rec, function (x) { return x.v; })); P.vPag = c2(sum(P.pag, function (f) { return f.valor; }) + sum(P.sal, function (x) { return x.v; }));
   P.final = P.saldo.v == null ? null : c2(P.saldo.v + P.vRec - P.vPag); return P;
 }
@@ -475,8 +482,8 @@ function blocoPrevisao() {
   var P30 = previsao(30), a = sum(P30.atras, function (x) { return x.v; }), sd = sum(P30.semData, function (x) { return x.v; });
   return h + '</div>' + (a || sd || P30.semValor ? N.nota('Fora da previsão: ' + [a ? brl(a) + ' a receber já atrasado' : '', sd ? brl(sd) + ' a receber sem data prevista (informe em Valores)' : '', P30.semValor ? plural(P30.semValor, 'conta sem valor', 'contas sem valor') : ''].filter(Boolean).join('; ') + '.') : '');
 }
-window.dlgSaldo = function () { var S = saldoHoje(); showDlg('Dinheiro disponível hoje', '<p class="sm mu" style="margin-top:0">Quanto a oficina tem agora, somando conta do banco e caixa. O sistema acompanha a partir daí.</p><div class="fg">' + fld('Saldo de hoje (R$)', '<input id="sd_v" inputmode="decimal" value="' + (S.v == null ? '' : txtV(S.v)) + '">') + '</div>', '<button class="btn p" onclick="salvarSaldo()">Salvar saldo</button>'); };
-window.salvarSaldo = function () { var t = val('sd_v').trim(), neg = /^-/.test(t), v = valorBR(t.replace(/^-/, '')); if (!(v >= 0)) return toast('Informe o saldo', 1); if (neg) v = -v; var c = base().cfg; c.saldoAj = c2(v - saldoCalc()); c.saldoDt = new Date(HOJE); logA('💱', 'Saldo disponível conferido: ' + brl(v)); closeDlg(); refresh(); toast('Saldo salvo'); };
+window.dlgSaldo = function () { var S = saldoHoje(); showDlg('Dinheiro disponível hoje', '<p class="sm mu" style="margin-top:0">Quanto a oficina tem agora, somando conta do banco e caixa. O sistema acompanha a partir daí: lançamentos com data anterior a hoje não mudam este saldo.</p><div class="fg">' + fld('Saldo de hoje (R$)', '<input id="sd_v" inputmode="decimal" value="' + (S.v == null ? '' : txtV(S.v)) + '">') + '</div>', '<button class="btn p" onclick="salvarSaldo()">Salvar saldo</button>'); };
+window.salvarSaldo = function () { var t = val('sd_v').trim(), neg = /^-/.test(t), v = valorBR(t.replace(/^-/, '')); if (!(v >= 0)) return toast('Informe o saldo', 1); if (neg) v = -v; var c = base().cfg, hj = isoD(HOJE); c.saldoVal = c2(v); c.saldoMesmo = movDia(function (x) { return x === hj; }); c.saldoDt = new Date(HOJE); logA('💱', 'Saldo disponível conferido: ' + brl(v)); closeDlg(); refresh(); toast('Saldo salvo'); };
 
 /* ================= recebimentos e receitas avulsas ================= */
 function receber(o, v, dt, forma, parte, franq) {
@@ -594,8 +601,8 @@ window.salvarDespesa = function (id) {
   if (func && !mesmo && FIN.some(function (x) { return x !== f && x.func === func && x.nat === 'salario' && compDe(x) === m; }) && !(f && f.nat === 'extra')) return toast('O salário deste funcionário em ' + nomeMes(m) + ' já está lançado. Use a aba Funcionários para registrar o pagamento.', 1);
   if (c === CAT_FUNC && !func && !(f && !f.func) && FIN.some(function (x) { return x !== f && x.t === 'p' && x.func && compDe(x) === m; })) return toast('Já há salários lançados por funcionário em ' + nomeMes(m) + '. Lançar a folha inteira contaria duas vezes.', 1);
   if (!f && FIN.some(function (x) { return x.t === 'p' && compDe(x) === m && c2(x.valor) === c2(v) && x.desc.trim().toLowerCase() === desc.trim().toLowerCase(); }) && !confirm('Já existe “' + desc + '” com este valor em ' + nomeMes(m) + '. Lançar outra?')) return;
-  if (!f && !dir && (c === 'Boletos' || c === 'Materiais e insumos') && v > 0) { var dp = OS.find(function (o) { return !recusada(o) && campo(o, 'custoPecas') === c2(v) && !FIN.some(function (x) { return x.t === 'p' && x.os === o.id && x.cat === 'Peças'; }); });
-    if (dp && !confirm('A OS ' + dp.id + ' (' + dp.veiculo + ') tem ' + brl(v) + ' de peças. Se este boleto é dessas peças, cancele e escolha “Peças de veículos”: senão o valor conta duas vezes. Salvar mesmo assim como despesa geral?')) return; }
+  if (!f && !dir && (c === 'Boletos' || c === 'Materiais e insumos') && v > 0) { var dp = OS.find(function (o) { return !recusada(o) && (campo(o, 'custoPecas') === c2(v) || FIN.some(function (x) { return x.t === 'p' && x.os === o.id && x.cat === 'Peças' && x.valor === c2(v); })); });
+    if (dp && !confirm('A OS ' + dp.id + ' (' + dp.veiculo + ') já tem ' + brl(v) + ' de peças. Se este boleto é dessas peças, cancele: use “Peças de veículos” ou pague a conta que já existe, senão o valor conta duas vezes. Salvar mesmo assim como despesa geral?')) return; }
   var dados = { t: 'p', cat: dir ? (c === CAT_PECA ? 'Peças' : 'Serviços') : c, comp: m, os: os, parte: val('ds_pa') || '—', forma: val('ds_fo'), obs: val('ds_o') }, alvo = f;
   if (val('ds_t') && !dir) dados.tipo = val('ds_t'); if (dir && !os) { dados.varios = true; if (!marca) dados.direto = true; } if (func) { dados.func = func; dados.nat = f && f.nat || 'salario'; }
   if (f && (f.parteDe || FIN.some(function (x) { return x.parteDe === f.id; })) && ((f.os || null) !== os || catDe(f) !== c || (dir && marca !== !!f.somou))) return toast('Esta conta foi paga em partes. Para mudar o veículo ou a categoria, desfaça os pagamentos antes.', 1);
@@ -651,7 +658,9 @@ function limpaPag(f) { if (f.juros) { var j = getL(f.juros); if (j) FIN.splice(F
 function bDesf(f) { return podeDesfazer(f) ? '<button class="btn" onclick="desfazerPag(' + f.id + ')">Desfazer ' + (f.t === 'r' ? 'recebimento' : 'pagamento') + '</button>' : ''; }
 // desfaz só o pagamento: a conta volta a ficar em aberto, com o valor que tinha
 function podeDesfazer(f) { return !!f.pag && (f.t === 'p' || !!f.quit || !f.os) && !(f.baixou || []).length; }
+function presoNaDevolucao(f) { var o = f && f.t === 'r' && f.pag && f.os && getOS(f.os); if (!o || !devolvidoOS(o) || recebidoOS(o) - f.valor > -0.009) return false; toast('Há devolução registrada deste veículo. Exclua antes a devolução (Fluxo de caixa).', 1); return true; }
 window.desfazerPag = function (id) {
+  if (presoNaDevolucao(getL(id))) return;
   var f = getL(id); if (!f || !podeDesfazer(f) || !confirm('Desfazer o ' + (f.t === 'r' ? 'recebimento' : 'pagamento') + ' de ' + brl(f.valor) + '? A conta volta a ficar em aberto.' + (f.recibo ? ' O recibo nº ' + nRec(f.recibo) + ' continua em Recibos.' : ''))) return;
   if (f.t === 'r' && f.os && getOS(f.os)) { var o = getOS(f.os); o.recebido = c2(Math.max(0, (o.recebido || 0) - f.valor)); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Recebimento desfeito: ' + brl(f.valor) }); }
   if (f.juros) { var j = getL(f.juros); if (j) FIN.splice(FIN.indexOf(j), 1); delete f.juros; }
@@ -663,7 +672,7 @@ window.desfazerPag = function (id) {
   logA('↩️', (f.t === 'r' ? 'Recebimento' : 'Pagamento') + ' desfeito: ' + f.desc + ' — ' + brl(f.valor)); closeDlg(); refresh(); toast('A conta voltou a ficar em aberto');
 };
 window.excluirL = function (id) {
-  var f = getL(id), i = FIN.indexOf(f); if (!f || !confirm('Excluir “' + f.desc + '” (' + brl(f.valor) + ')? ' + (podeDesfazer(f) ? 'Isto apaga a conta inteira. Se só o pagamento está errado, cancele e use “Desfazer pagamento”.' : f.rec ? 'Os outros meses continuam.' : direta(f) && f.os && !f.somou ? 'O custo do veículo não muda; se precisar, ajuste em Valores.' : 'Não dá para desfazer.'))) return;
+  var f = getL(id), i = FIN.indexOf(f); if (presoNaDevolucao(f) || !f || !confirm('Excluir “' + f.desc + '” (' + brl(f.valor) + ')? ' + (podeDesfazer(f) ? 'Isto apaga a conta inteira. Se só o pagamento está errado, cancele e use “Desfazer pagamento”.' : f.rec ? 'Os outros meses continuam.' : direta(f) && f.os && !f.somou ? 'O custo do veículo não muda; se precisar, ajuste em Valores.' : 'Não dá para desfazer.'))) return;
   if (f.t === 'p' && f.os) fixarLeg(getOS(f.os)); tirarSoma(f); if (f.nat === 'salario') { var cf = base().cfg; (cf.pulaFolha = cf.pulaFolha || []).push(f.func + '|' + compDe(f)); }
   if (f.juros) { var jr = getL(f.juros); if (jr) FIN.splice(FIN.indexOf(jr), 1); }
   Object.keys(V2R.parc || {}).forEach(function (k) { if (V2R.parc[k].fin === f.id) delete V2R.parc[k].fin; });
@@ -737,6 +746,6 @@ window.finPagoFuncMes = function () { return sum(FIN.filter(function (f) { retur
 
 /* ---------- usado por outras telas ---------- */
 window.custoTotal = custosOS; window.lucro = lucroOS;
-N.fin = { num: valorBR, orcado: orcado, aprovado: aprovado, receita: receita, custos: custosOS, lucro: lucroOS, margem: function (o) { return margemDe(lucroOS(o), receita(o)); }, completo: completo, faltas: faltas, recebido: recebidoOS, pendente: pendenteOS, apurar: apurar, fonte: fonte, previsao: previsao, saldoHoje: saldoHoje, prazos: prazos, dataFat: dataFat, situFin: situFin, aReceber: aReceber, aPagar: aPagar, compDe: compDe, catDe: catDe, direta: direta, somarCusto: somarCusto, gerar: gerar, entregue: entregue, periodo: per, NOMES_CAT: NOMES_CAT };
-N.soAdmin(['dlgOrc', 'salvarOrc', 'finAprovar', 'finSemPecas', 'dlgReceb', 'salvarReceb', 'dlgReceita', 'salvarReceita', 'dlgDespesa', 'salvarDespesa', 'encerrarRec', 'dlgPagar', 'salvarPagar', 'excluirL', 'desfazerPag', 'abrirAnexo', 'tirarAnexo', 'folhaCfg', 'gerarFolha', 'dlgSal', 'salvarSal', 'semSal', 'dlgPagarFunc', 'salvarPagarFunc', 'finFonte', 'finFaturar', 'dlgCompl', 'salvarCompl', 'aprovarCompl', 'dlgMov', 'salvarMov', 'dlgMovVer', 'excluirMov', 'dlgSaldo', 'salvarSaldo']);
+N.fin = { num: valorBR, orcado: orcado, aprovado: aprovado, receita: receita, custos: custosOS, lucro: lucroOS, margem: function (o) { return margemDe(lucroOS(o), receita(o)); }, completo: completo, faltas: faltas, recebido: recebidoOS, pendente: pendenteOS, apurar: apurar, fonte: fonte, aoReabrir: aoReabrir, previsao: previsao, saldoHoje: saldoHoje, prazos: prazos, dataFat: dataFat, situFin: situFin, aReceber: aReceber, aPagar: aPagar, compDe: compDe, catDe: catDe, direta: direta, somarCusto: somarCusto, gerar: gerar, entregue: entregue, periodo: per, NOMES_CAT: NOMES_CAT };
+N.soAdmin(['dlgOrc', 'salvarOrc', 'finAprovar', 'finSemPecas', 'dlgReceb', 'salvarReceb', 'dlgReceita', 'salvarReceita', 'dlgDespesa', 'salvarDespesa', 'encerrarRec', 'dlgPagar', 'salvarPagar', 'excluirL', 'desfazerPag', 'abrirAnexo', 'tirarAnexo', 'folhaCfg', 'gerarFolha', 'dlgSal', 'salvarSal', 'semSal', 'dlgPagarFunc', 'salvarPagarFunc', 'finFonte', 'finFaturar', 'dlgCompl', 'salvarCompl', 'aprovarCompl', 'retirarCompl', 'dlgMov', 'salvarMov', 'dlgMovVer', 'excluirMov', 'dlgSaldo', 'salvarSaldo']);
 })();

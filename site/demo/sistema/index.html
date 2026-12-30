@@ -509,7 +509,7 @@ function moverEtapa(id,to,motivo){
  o.log=o.log||[];var ult=o.log[o.log.length-1];if(ult&&!ult.fim)ult.fim=agora;else if(!ult)o.log.push({e:from,ini:o.desdeEtapa||null,fim:agora,quem:null});
  o.log.push({e:to,ini:agora,fim:null,quem:quem()});
  if(ORDEM.indexOf(to)>ORDEM.indexOf(from))o.tempos.push(diasEtapa(o));
- var vol=from!==10&&to===10&&o.entregueAnt&&confirm('Este veículo já tinha sido entregue em '+fd(new Date(o.entregueAnt))+'. Manter essa data de entrega?\n\nOK mantém. Cancelar usa a data de hoje.')?new Date(o.entregueAnt):null;if(from===10&&o.entregue)o.entregueAnt=o.entregue;
+ var vol=from!==10&&to===10&&o.entregueAnt&&confirm('Este veículo já tinha sido entregue em '+fd(new Date(o.entregueAnt))+'. Manter essa data de entrega?\n\nOK mantém. Cancelar usa a data de hoje.')?new Date(o.entregueAnt):null;if(from===10&&o.entregue){o.entregueAnt=o.entregue;if(window.V2N&&V2N.fin)V2N.fin.aoReabrir(o)}
  o.etapaX=to;o.etapa=LEGADO[to]!=null?LEGADO[to]:to;o.desdeEtapa=new Date(HOJE);o.entregue=to===10?vol||new Date(HOJE):null;
  o.hist.push({dt:agora,quem:quem(),txt:'Etapa alterada: '+ETAPAS[from]+' → '+ETAPAS[to]+(motivo?' ('+motivo+')':'')});
  logA('▶️','OS '+id+' ('+o.veiculo+') passou para '+ETAPAS[to]);

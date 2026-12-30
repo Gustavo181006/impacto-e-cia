@@ -923,6 +923,6 @@
     rs.osFin = osFin; rs.FIN = FIN; rs.finSeq = 9100; rs.SALDO_INI = 8000; rs.RECIBOS = []; rs.ATIV = []; rs.OCORR = []; rs.DOCS = [];
     rs.CAIXA = [{ id: 'mdemo1', dt: noMes(2), desc: 'Aporte do dono', tipo: 'e', valor: 5000, nat: 'aporte' }, { id: 'mdemo2', dt: noMes(20), desc: 'Retirada do dono', tipo: 's', valor: 2000, nat: 'retirada' },
       { id: 'mdemo3', dt: noMes(13), desc: 'Transferência entre contas', tipo: 't', valor: 1000, nat: 'transf' }, { id: 'mdemo4', dt: noMes(15), desc: 'Devolução ao cliente — OS 2008', tipo: 's', valor: 500, nat: 'devol', os: 2008 }];
-    rs.V2R = { retrab: {}, parc: {}, fin: { os: vals, rec: REC, seq: 1, cfg: { folhaAuto: false, diaFolha: 5, saldoAj: 0 } } };
+    rs.V2R = { retrab: {}, parc: {}, fin: { os: vals, rec: REC, seq: 1, cfg: { folhaAuto: false, diaFolha: 5 } } };
   }
 })();

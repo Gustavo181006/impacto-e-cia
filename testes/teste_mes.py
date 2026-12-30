@@ -56,6 +56,8 @@ with sync_playwright() as pw:
     confere('7 dias [receber, pagar, saldo previsto]', F[0], [0, 6390, 5280])
     confere('15 dias', F[1], [5000, 8190, 8480]); confere('30 dias (inclui aluguel de janeiro)', F[2], [11500, 11190, 11980])
     confere('sem data prevista (seguradora de A e veículo I)', J('V2N.fin.previsao(30).semData.reduce(function(a,x){return a+x.v},0)'), 3000)
+    X("V2N.fin.prazos()"); confere('saldo informado não muda com lançamento antigo', J("(function(){dlgSaldo();$('sd_v').value='5000';salvarSaldo();FIN.push({id:999999,t:'p',cat:'Aluguel',valor:1200,desc:'antigo',venc:new Date(2026,11,5),pag:new Date(2026,11,5),parte:'x'});var v=V2N.fin.saldoHoje().v;FIN.pop();return v})()"), 5000)
+    X("delete V2R.fin.cfg.saldoVal;render()")
     print('== Indicadores = listas ==')
     X("nav('fin');finTab='resumo';V2N.fin.periodo.t='mes';V2N.fin.periodo.m='2026-12';render()"); ruins = []
     for k in pg.eval_on_selector_all('#view .kpi[data-k]', 'l => l.map(e => [e.dataset.k, e.querySelector(".kv").textContent])'):
