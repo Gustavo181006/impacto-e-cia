@@ -69,14 +69,14 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - run: pip install -q playwright && playwright install --with-deps chromium-headless-shell
-      - name: As cinco suítes, ao mesmo tempo
+      - name: As seis suítes, ao mesmo tempo
         run: |
           python3 demo/gerar_demo.py
-          for t in telas demo v2 estabilizacao registro_escritorio; do
+          for t in telas demo v2 estabilizacao registro_escritorio financeiro; do
             ( python3 testes/teste_$t.py > "$RUNNER_TEMP/$t.log" 2>&1; echo $? > "$RUNNER_TEMP/$t.cod" ) &
           done; wait
           ruim=0
-          for t in telas demo v2 estabilizacao registro_escritorio; do
+          for t in telas demo v2 estabilizacao registro_escritorio financeiro; do
             echo "::group::$t (código $(cat "$RUNNER_TEMP/$t.cod"))"; cat "$RUNNER_TEMP/$t.log"; echo "::endgroup::"
             echo "$t: $(grep -E '[0-9]+ ok, [0-9]+ falhas' "$RUNNER_TEMP/$t.log")"
             [ "$(cat "$RUNNER_TEMP/$t.cod")" = 0 ] || ruim=1

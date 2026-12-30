@@ -320,7 +320,7 @@ var SERVICOS=[['Lanternagem',3,'Lanternagem'],['Preparação',4,'Preparador de s
 function nomePorCargo(cargo){var f=FUNC.find(function(x){return x.cargo===cargo&&x.situ==='Ativo'});return f?f.nome:'—'}
 function respEtapa(e){return nomePorCargo(CARGO_ETAPA[e])}
 var ORIGENS=['Particular','Porto Seguro','Azul Seguros','Bradesco Seguros','Tokio Marine','Allianz','HDI Seguros','Mapfre','Itaú Seguros','Suhai','Yelum (Liberty)','SulAmérica','Zurich','Sompo','Outra seguradora'];
-var CATS=['Peças','Serviços','Folha','Operacional','Seguradora'];
+
 var FORMAS=['PIX','Boleto','Transferência','Cartão de crédito','Cartão de débito','Dinheiro'];
 function mkOS(o){o.custos=o.custos||[];o.pecas=o.pecas||[];o.entregue=o.entregue||null;o.tempos=[];o.hist=[];o.sol=o.sol||[];o.fotos={entrada:[],execucao:[],final:[]};o.previsaoConfirmada=!!o.previsaoConfirmada;return o}
 var OS=[],ESTOQUE=[],MOVS=[],FIN=[],finSeq=1,CAIXA=[],SALDO_INI=0,CLIENTES=[],FUNC=[],OCORR=[],DOCS=[],docSeq=1,RECIBOS=[],recSeq=1,lastRecibo=null,AVAL=[],AGENDA=[],ATIV=[];
@@ -332,11 +332,6 @@ function logA(ico,txt){ATIV.unshift({dt:new Date(),ico:ico,txt:txt});ATIV=ATIV.s
 
 /* ================= Cálculos ================= */
 function getOS(id){return OS.find(function(o){return o.id===+id})}
-function custoPecas(o){return sum(o.pecas.filter(function(p){return p.origem==='Oficina'}),function(p){return p.qtd*p.custo})}
-function outros(o){return sum(o.custos,function(c){return c.valor})}
-function custoTotal(o){return custoPecas(o)+o.mo+outros(o)}
-function lucro(o){return o.cobrado-custoTotal(o)}
-function margem(o){return o.cobrado?lucro(o)/o.cobrado*100:0}
 // etapa real (0 a 12). A versão anterior só muda "etapa": se etapaX não corresponde mais a ela, vale a etapa gravada
 function et(o){return o.etapaX!=null&&(LEGADO[o.etapaX]!=null?LEGADO[o.etapaX]:o.etapaX)===o.etapa?o.etapaX:o.etapa}
 function nomeEtapa(o){return ETAPAS[et(o)]||'—'}
@@ -356,27 +351,19 @@ function situ(f){return f.pag?(f.t==='r'?'Recebido':'Pago'):(f.venc<HOJE?'Vencid
 function situB(f){var s=situ(f);return '<span class="b '+(s==='Vencido'?'bad':s==='Pendente'?'warn':'ok')+'">'+s+'</span>'}
 function etB(o){var e=et(o),c=e<=1?'warn':e===2?'mut':e===9||e===10?'ok':'';var h=recusada(o)?'<span class="b bad">Orçamento recusado</span>':'<span class="b '+c+'">'+ETAPAS[e]+'</span>';if(atrasado(o))h+=' <span class="b bad">⏰ Atrasado</span>';return h}
 function estSitu(p){return p.qtd<p.min?['Estoque baixo','bad']:(p.qtd===p.min&&p.min>0?['No mínimo','warn']:['OK','ok'])}
-function fat(){return sum(OS.filter(function(o){return sameMonth(o.entrada)}),function(o){return o.cobrado})}
-function desp(){return sum(FIN.filter(function(f){return f.t==='p'&&sameMonth(f.venc)}),function(f){return f.valor})}
-function pend(t){return sum(FIN.filter(function(f){return f.t===t&&!f.pag}),function(f){return f.valor})}
 function series(){
  var out=[]; // meses anteriores vêm dos lançamentos reais (sem dados de exemplo)
  for(var i=5;i>=0;i--){var m=new Date(HOJE.getFullYear(),HOJE.getMonth()-i,1),l=m.toLocaleDateString('pt-BR',{month:'short'}).replace('.','');l=l.charAt(0).toUpperCase()+l.slice(1);
   var mes=function(dt){return dt&&dt.getMonth()===m.getMonth()&&dt.getFullYear()===m.getFullYear()};
-  out.push({l:l,f:sum(OS.filter(function(o){return mes(o.entrada)}),function(o){return o.cobrado}),d:sum(FIN.filter(function(f){return f.t==='p'&&mes(f.venc)}),function(f){return f.valor}),v:OS.filter(function(o){return mes(o.entrada)}).length})}
+  out.push({l:l,v:OS.filter(function(o){return mes(o.entrada)}).length})}
  return out;
-}
-function movimentos(){
- var m=CAIXA.map(function(c){return {dt:c.dt,desc:c.desc,tipo:c.tipo,valor:c.valor}});
- FIN.forEach(function(f){if(f.pag)m.push({dt:f.pag,desc:f.desc+' · '+f.parte,tipo:f.t==='r'?'e':'s',valor:f.valor})});
- return m.sort(function(a,b){return a.dt-b.dt});
 }
 function alertas(){
  var a=[];if(window.alertasV2)a=alertasV2();
  OS.forEach(function(o){if(atrasado(o))a.push({c:'bad',i:'⏰',t:'<b>Prazo vencido</b> — OS '+o.id+' · '+esc(o.veiculo)+' ('+esc(o.cliente)+'): previsão era '+fd(o.previsao),os:o.id})});
  OS.forEach(function(o){if(parado(o)&&!atrasado(o))a.push({c:'warn',i:'🐢',t:'<b>Parado</b> — OS '+o.id+' · '+esc(o.veiculo)+' está há '+diasTxtN(diasEtapa(o))+' em “'+nomeEtapa(o)+'”',os:o.id})});
- FIN.forEach(function(f){if(!f.pag&&f.venc<HOJE)a.push({c:'bad',i:'🧾',t:'<b>'+(f.forma==='Boleto'?'Boleto atrasado':'Conta vencida')+'</b> — '+esc(f.desc)+' ('+esc(f.parte)+'), venceu em '+fd(f.venc)+(isAdm()?' · '+brl(f.valor):''),go:isAdm()?'fin':null})});
- FIN.forEach(function(f){var n=diff(f.venc,HOJE);if(!f.pag&&n>=0&&n<=7)a.push({c:'warn',i:'📅',t:'<b>'+(f.t==='r'?'A receber':'A pagar')+' em '+(n===0?'hoje':plural(n,'dia','dias'))+'</b> — '+esc(f.desc)+' · '+fd(f.venc)+(isAdm()?' · '+brl(f.valor):''),go:isAdm()?'fin':null})});
+ FIN.forEach(function(f){if(!f.pag&&f.venc<HOJE)a.push({c:'bad',i:'🧾',t:'<b>'+(f.forma==='Boleto'?'Boleto atrasado':'Conta vencida')+'</b> — '+esc(f.desc)+' ('+esc(f.parte)+'), venceu em '+fd(f.venc)+(isAdm()&&!f.semValor?' · '+brl(f.valor):''),go:isAdm()?(f.t==='r'?'fin':'despesas'):null})});
+ FIN.forEach(function(f){var n=diff(f.venc,HOJE);if(!f.pag&&n>=0&&n<=7)a.push({c:'warn',i:'📅',t:'<b>'+(f.t==='r'?'A receber':'A pagar')+' em '+(n===0?'hoje':plural(n,'dia','dias'))+'</b> — '+esc(f.desc)+' · '+fd(f.venc)+(isAdm()&&!f.semValor?' · '+brl(f.valor):''),go:isAdm()?(f.t==='r'?'fin':'despesas'):null})});
  OS.forEach(function(o){if(!emProducao(o))return;var r=resumoPecas(o.pecas||[]);if(r.falta)a.push({c:'warn',i:'🚚',t:'<b>Peças a chegar</b> — OS '+o.id+' · '+esc(o.veiculo)+' ('+esc(o.placa)+'): '+r.chegaram+' de '+r.total+' chegaram',os:o.id});else if(r.total&&o.etapa===1)a.push({c:'ok',i:'✅',t:'<b>Todas as peças chegaram</b> — OS '+o.id+' · '+esc(o.veiculo)+' está em “Aguardando peças” e pode avançar',os:o.id})});
  ESTOQUE.forEach(function(p){if(p.qtd<p.min)a.push({c:'warn',i:'📦',t:'<b>Estoque baixo</b> — '+esc(p.nome)+': '+p.qtd+' em estoque (mínimo '+p.min+')',go:'estoque'})});
  if(waPend)a.push({c:'bad',i:'💬',t:'<b>WhatsApp</b> — '+plural(waPend,'cliente aguarda','clientes aguardam')+' atendimento da equipe',go:'whatsapp'});
@@ -433,7 +420,7 @@ function copiar(id){var t=$(id).value||$(id).textContent;try{navigator.clipboard
 var PG={};
 PG.dashboard=function(){
  var na=OS.filter(naOficina),ex=OS.filter(function(o){var e=et(o);return emProducao(o)&&(e>=3&&e<=8||e===11)}),atr=OS.filter(atrasado),
- ent=OS.filter(function(o){return et(o)===10&&sameMonth(o.entregue)}),F=fat(),D=desp(),al=alertas(),s=series();
+ ent=OS.filter(function(o){return et(o)===10&&sameMonth(o.entregue)}),al=alertas(),s=series();
  var h=head('Painel da Impacto e Cia','Visão geral de hoje: produção, prazos'+(isAdm()?' e caixa':'')+' em um só lugar.','<button class="btn p" onclick="nav(\'os\');novoVeiculo()">+ Novo veículo</button>');
  h+='<div class="kpis">'+
  kpi('Veículos na oficina',na.length,'🚗','',plural(ex.length,'em execução','em execução'),'os')+
@@ -443,15 +430,11 @@ PG.dashboard=function(){
  kpi('Atrasados',atr.length,'⏰',atr.length?'bad':'ok','prazo de entrega vencido','os')+
  kpi('Prontos para entrega',OS.filter(function(o){return et(o)===9}).length,'✅','ok','','os')+
  kpi('Entregues no mês',ent.length,'🏁','ok','','os')+
- (isAdm()?kpi('Faturamento',brl(F),'💵','','serviços do mês','fin')+
- kpi('Despesas',brl(D),'📉','mut','lançadas no mês','fin')+
- kpi('Lucro estimado',brl(F-D),'📈',F-D>=0?'ok':'bad','margem '+pct(F?(F-D)/F*100:0),'fin')+
- kpi('Contas a pagar',brl(pend('p')),'🧾','warn','pendentes','fin')+
- kpi('Contas a receber',brl(pend('r')),'💳','','pendentes','fin')+
- kpi('Funcionários ativos',FUNC.filter(function(f){return f.situ==='Ativo'}).length,'👷','','de '+FUNC.length+' na equipe','equipe'):'')+'</div>';
+ (isAdm()?kpi('Funcionários ativos',FUNC.filter(function(f){return f.situ==='Ativo'}).length,'👷','','de '+FUNC.length+' na equipe','equipe'):'')+'</div>';
  h+='<div class="grid g21"><div class="card"><h2>Alertas <span class="b '+(al.length?'bad':'ok')+'">'+al.length+'</span></h2>'+(al.length?al.map(function(a){var on=a.os?'openOS('+a.os+')':a.go?'nav(\''+a.go+'\')':'';return '<div class="al '+a.c+(on?' go':'')+'"'+(on?' onclick="'+on+'" role="button" tabindex="0"':'')+'><span class="ai">'+a.i+'</span><span>'+a.t+'</span></div>'}).join(''):'<div class="empty">Nenhum alerta no momento 🎉</div>')+'</div>';
  h+='<div class="card"><h2>Atividades recentes</h2>'+(ATIV.length?'':'<div class="empty">'+(isAdm()?'Nenhuma atividade ainda. As ações feitas no sistema aparecem aqui.':'As atividades ficam visíveis para o Escritório.')+'</div>')+ATIV.slice(0,8).map(function(a){return '<div class="act"><span>'+a.ico+'</span><span>'+esc(a.txt)+'</span><time>'+fdh(a.dt).slice(0,5)+' '+a.dt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'</time></div>'}).join('')+'</div></div>';
- h+='<div class="grid g2 mt">'+(isAdm()?'<div class="card"><h2>Faturamento, despesas e lucro</h2>'+vchart(s.map(function(x){return{l:x.l,v:[x.f,x.d,x.f-x.d]}}),[{l:'Faturamento',c:'c1'},{l:'Despesas',c:'c2'},{l:'Lucro',c:'c3'}],kmil)+'</div>':restrito('Faturamento, despesas e lucro'))+
+ if(isAdm())h+=finPainel();
+ h+='<div class="grid g2 mt">'+
  '<div class="card"><h2>Veículos atendidos por mês</h2>'+vchart(s.map(function(x){return{l:x.l,v:[x.v]}}),[{l:'Veículos',c:'c1'}],function(v){return v},true)+'<p class="sm mu" style="margin:8px 0 0">Mês atual em andamento.</p></div>';
  var sv=SERVICOS.map(function(x){return{l:x[0],v:OS.filter(function(o){return o.etapa>x[1]}).length}}).sort(function(a,b){return b.v-a.v});
  h+='<div class="card"><h2>Serviços realizados</h2>'+(OS.length?hbars(sv,function(v){return v}):'<div class="empty">Nenhum serviço registrado ainda.</div>')+'</div>';
@@ -474,16 +457,16 @@ function rerenderOS(){var a=document.activeElement&&document.activeElement.id,po
 function novoVeiculo(){
  showDlg('Novo veículo / OS','<div class="fg">'+fld('Cliente *','<input id="nv_cli" list="dlCli">')+'<datalist id="dlCli">'+CLIENTES.map(function(c){return '<option value="'+esc(c.nome)+'">'}).join('')+'</datalist>'+fld('Telefone','<input id="nv_tel" placeholder="(11) 90000-0000">')+
  fld('Veículo (marca, modelo e ano) *','<input id="nv_vei" placeholder="Ex.: Fiat Argo 2022">')+fld('Placa *','<input id="nv_pla" placeholder="AAA-0A00" style="text-transform:uppercase">')+
- fld('Cor','<input id="nv_cor">')+fld('Origem','<select id="nv_ori">'+opts(ORIGENS)+'</select>')+fld('Nº do sinistro','<input id="nv_sin" placeholder="Somente para seguradoras">')+fld('Entrada física *','<input type="date" id="nv_ent" value="'+isoD(HOJE)+'">')+fld('Previsão de entrega','<input type="date" id="nv_prev">')+
- (isAdm()?fld('Valor orçado (R$)','<input id="nv_val" inputmode="decimal" placeholder="0,00">')+fld('Mão de obra estimada (R$)','<input id="nv_mo" inputmode="decimal" placeholder="0,00">'):'')+
- fld('Solicitações do cliente (uma por linha)','<textarea id="nv_sol"></textarea>',1)+'</div>','<button class="btn p" onclick="salvarVeiculo()">Salvar veículo</button>');
+ fld('Cor','<input id="nv_cor">')+fld('Origem','<select id="nv_ori" onchange="orcOrigem(this.value)">'+opts(ORIGENS)+'</select>')+fld('Nº do sinistro','<input id="nv_sin" placeholder="Somente para seguradoras">')+fld('Entrada física *','<input type="date" id="nv_ent" value="'+isoD(HOJE)+'">')+fld('Previsão de entrega','<input type="date" id="nv_prev">')+
+ fld('Solicitações do cliente (uma por linha)','<textarea id="nv_sol"></textarea>',1)+'</div>'+(isAdm()?'<h3 class="mt">Valores <small class="mu sm">opcional, pode preencher depois</small></h3>'+camposOrc(null):''),'<button class="btn p" onclick="salvarVeiculo()">Salvar veículo</button>');
 }
 function salvarVeiculo(){
  if(!need(['nv_cli','nv_vei','nv_pla','nv_ent']))return;var ent=parseD(val('nv_ent'));if(ent>HOJE)return toast('A entrada não pode ser no futuro',1);
+ var vl=lerOrc(null);if(!vl)return;
  var id=(OS.length?Math.max.apply(null,OS.map(function(o){return o.id})):1000)+1,cli=val('nv_cli');
- var o=mkOS({id:id,cliente:cli,tel:val('nv_tel'),veiculo:val('nv_vei'),placa:val('nv_pla').toUpperCase(),cor:val('nv_cor')||'—',origem:val('nv_ori'),sinistro:val('nv_sin'),etapa:0,cobrado:isAdm()?num('nv_val'):0,recebido:0,mo:isAdm()?num('nv_mo'):0,entrada:ent,cadastro:new Date(),acompIni:ent,previsao:parseD(val('nv_prev')),desdeEtapa:new Date(HOJE),sol:val('nv_sol').split('\n').map(function(s){return s.trim()}).filter(Boolean),obs:''});
+ var o=mkOS({id:id,cliente:cli,tel:val('nv_tel'),veiculo:val('nv_vei'),placa:val('nv_pla').toUpperCase(),cor:val('nv_cor')||'—',origem:val('nv_ori'),sinistro:val('nv_sin'),etapa:0,cobrado:0,recebido:0,mo:0,entrada:ent,cadastro:new Date(),acompIni:ent,previsao:parseD(val('nv_prev')),desdeEtapa:new Date(HOJE),sol:val('nv_sol').split('\n').map(function(s){return s.trim()}).filter(Boolean),obs:''});
  o.hist=[{dt:new Date(),quem:quem(),txt:'Veículo recebido na oficina'}];
- OS.push(o);
+ OS.push(o);gravarOrc(o,vl);
  if(!CLIENTES.some(function(c){return c.nome.toLowerCase()===cli.toLowerCase()}))CLIENTES.push({nome:cli,tel:val('nv_tel')||'—',email:'—',cidade:'—',desde:new Date(HOJE)});
  logA('🚗',o.veiculo+' (OS '+id+') recebido');closeDlg();refresh();toast('Salvo com sucesso — OS '+id+' criada');
 }
@@ -510,12 +493,7 @@ function openOS(id,keep){
  var pc=pecasOSHtml(o);
  var fin;
  if(isAdm()){
-  var cp=custoPecas(o),ou=outros(o),l=lucro(o),lan=FIN.filter(function(f){return f.os===o.id});
-  fin='<div class="card mt"><h2>Ficha financeira <span class="row"><button class="btn sm ok" onclick="dlgReceb('+o.id+')">+ Recebimento</button><button class="btn sm" onclick="dlgCusto('+o.id+')">+ Outro custo</button></span></h2>'+
-  '<div class="sum3"><div><small>Cobrado</small><b>'+brl(o.cobrado)+'</b></div><div><small>Recebido</small><b style="color:var(--ok)">'+brl(o.recebido)+'</b></div><div><small>Pendente</small><b style="color:var(--warn)">'+brl(Math.max(0,o.cobrado-o.recebido))+'</b></div></div>'+
-  '<div class="grid g2"><div><h3>Cálculo do lucro</h3><div class="calc"><div><span>Valor cobrado</span><b>'+brl(o.cobrado)+'</b></div><div><span>− Peças (da oficina)</span><span>'+brl(cp)+'</span></div><div><span>− Mão de obra</span><span>'+brl(o.mo)+'</span></div><div><span>− Outros custos</span><span>'+brl(ou)+'</span></div><div class="tot"><span>= Lucro</span><span>'+brl(l)+'</span></div><div><span>Margem = lucro ÷ cobrado</span><b style="color:'+(l>=0?'var(--ok)':'var(--bad)')+'">'+pct(margem(o))+'</b></div></div>'+
-  (o.custos.length?'<p class="sm mu" style="margin:8px 0 0">Outros custos: '+o.custos.map(function(c){return esc(c.desc)+' ('+brl(c.valor)+')'}).join(' · ')+'</p>':'')+'</div>'+
-  '<div><h3>Lançamentos ligados à OS</h3><div class="tw sm"><table><thead><tr><th>Lançamento</th><th class="n">Valor</th><th>Venc.</th><th>Situação</th></tr></thead><tbody>'+(lan.length?lan.map(function(f){return '<tr><td>'+(f.t==='r'?'⬆️ ':'⬇️ ')+esc(f.desc)+'<br><span class="sm mu">'+esc(f.parte)+' · '+f.cat+'</span></td><td class="n">'+brl(f.valor)+'</td><td class="nw">'+fd(f.venc)+'</td><td>'+situB(f)+'</td></tr>'}).join(''):'<tr><td colspan="4" class="empty">Sem lançamentos.</td></tr>')+'</tbody></table></div></div></div></div>';
+  fin=fichaFin(o);
  }else fin='<div class="card mt"><h2>Ficha financeira</h2><div class="empty">🔒 restrito — valores visíveis apenas para a Administração.</div></div>';
  var hist='<div class="tw sm"><table><thead><tr><th>Data e hora</th><th>Alteração</th><th>Quem alterou</th></tr></thead><tbody>'+o.hist.slice().reverse().map(function(x){return '<tr><td class="nw">'+fdh(x.dt)+'</td><td>'+esc(x.txt)+'</td><td class="nw">'+esc(x.quem)+'</td></tr>'}).join('')+'</tbody></table></div>';
  var body=info+alerts+stage+'<div class="card"><h2>Partes do serviço e responsáveis <button class="btn sm p" onclick="dlgTarefa('+o.id+')">+ Tarefa</button></h2>'+serv+'<details class="mt"><summary class="sm" style="cursor:pointer;font-weight:600">Histórico das tarefas (quem designou, trocou, iniciou e concluiu)</summary><div class="mt">'+historicoTarefas(o.id)+'</div></details></div><div class="card mt"><h2>Peças da OS <span class="row" style="gap:6px"><button class="btn sm" onclick="importarOrcamento('+o.id+')">📄 Importar orçamento (PDF)</button><button class="btn sm" onclick="dlgPecaOS('+o.id+')">+ Adicionar peça</button></span></h2>'+pc+'</div><div class="grid g12 mt"><div class="card"><h2>Linha do tempo</h2>'+tl+'</div><div><div class="card"><h2>Solicitações do cliente</h2>'+sol+'</div></div></div>'+
@@ -551,15 +529,6 @@ function addPecaOS(id){
  else{if(!need(['po_nome']))return;o.pecas.push({cod:'—',nome:val('po_nome'),qtd:q,custo:0,origem:ori,chegou:false,chegouEm:null});o.hist.push({dt:new Date(),quem:quem(),txt:'Peça ('+ori.toLowerCase()+') registrada: '+val('po_nome')});}
  closeDlg();refresh();toast('Salvo com sucesso');
 }
-function dlgReceb(id){var o=getOS(id);
- showDlg('Recebimento — OS '+id,'<div class="fg">'+fld('Valor (R$) *','<input id="rc_val" inputmode="decimal" value="'+String(Math.max(0,o.cobrado-o.recebido).toFixed(2)).replace('.',',')+'">')+fld('Forma','<select id="rc_for">'+opts(FORMAS,'PIX')+'</select>')+fld('Pagador','<input id="rc_par" value="'+esc(o.origem==='Particular'?o.cliente:o.origem)+'">')+fld('Data','<input type="date" id="rc_dt" value="'+isoD(HOJE)+'">')+'</div>','<button class="btn ok" onclick="salvarReceb('+id+')">Registrar recebimento</button>');}
-function salvarReceb(id){var o=getOS(id),v=num('rc_val');if(v<=0)return toast('Informe um valor válido',1);var dt=parseD(val('rc_dt'))||new Date(HOJE);
- FIN.push({id:finSeq++,t:'r',desc:'Recebimento OS '+id+' — '+o.veiculo.split(' ').slice(0,2).join(' '),parte:val('rc_par')||o.cliente,cat:o.origem==='Particular'?'Serviços':'Seguradora',os:id,valor:v,venc:dt,pag:dt,forma:val('rc_for')});
- o.recebido+=v;o.hist.push({dt:new Date(),quem:quem(),txt:'Recebimento registrado: '+brl(v)});logA('💰','Recebimento de '+brl(v)+' na OS '+id);closeDlg();refresh();toast('Recebimento registrado');}
-function dlgCusto(id){showDlg('Outro custo — OS '+id,'<div class="fg">'+fld('Descrição *','<input id="oc_desc" placeholder="Ex.: Serviço de solda terceirizado">',1)+fld('Valor (R$) *','<input id="oc_val" inputmode="decimal">')+fld('Fornecedor *','<input id="oc_forn">')+fld('Vencimento','<input type="date" id="oc_venc" value="'+isoD(d(7))+'">')+fld('Forma','<select id="oc_for">'+opts(FORMAS,'Boleto')+'</select>')+fld('Categoria','<select id="oc_cat">'+opts(['Serviços','Operacional','Peças'],'Serviços')+'</select>')+'</div><p class="sm mu">O valor soma aos custos do veículo e gera uma conta a pagar ligada à OS.</p>','<button class="btn p" onclick="salvarCusto('+id+')">Salvar custo</button>')}
-function salvarCusto(id){if(!need(['oc_desc','oc_val','oc_forn']))return;var v=num('oc_val'),o=getOS(id);if(v<=0)return toast('Informe um valor válido',1);
- o.custos.push({desc:val('oc_desc'),valor:v});FIN.push({id:finSeq++,t:'p',desc:val('oc_desc')+' (OS '+id+')',parte:val('oc_forn'),cat:val('oc_cat'),os:id,valor:v,venc:parseD(val('oc_venc'))||d(7),pag:null,forma:val('oc_for')});
- o.hist.push({dt:new Date(),quem:quem(),txt:'Custo adicionado: '+val('oc_desc')+' ('+brl(v)+')'});logA('🧾','Custo de '+brl(v)+' lançado na OS '+id);closeDlg();refresh();toast('Salvo com sucesso');}
 
 /* ---------- Estoque ---------- */
 PG.estoque=function(){
@@ -592,48 +561,7 @@ function salvarMov(){
 }
 
 /* ---------- Financeiro ---------- */
-var finTab='resumo',fS='Todas',fC='Todas',fP='Todos';
-PG.fin=function(){
- var tabs=[['resumo','Resumo'],['r','A receber'],['p','A pagar'],['fluxo','Fluxo de caixa'],['lucro','Lucro por veículo']];
- var h=head('Financeiro','Contas, fluxo de caixa e lucro por veículo — tudo ligado às ordens de serviço.','<button class="btn p" onclick="dlgLanc()">+ Lançamento</button>');
- h+='<div class="tabs">'+tabs.map(function(t){return '<button class="'+(finTab===t[0]?'on':'')+'" onclick="finTab=\''+t[0]+'\';render()">'+t[1]+'</button>'}).join('')+'</div>';
- if(finTab==='resumo'){
-  var rec=sum(FIN.filter(function(f){return f.t==='r'&&f.pag}),function(f){return f.valor}),pag=sum(FIN.filter(function(f){return f.t==='p'&&f.pag}),function(f){return f.valor}),venc=FIN.filter(function(f){return !f.pag&&f.venc<HOJE});
-  h+='<div class="kpis">'+kpi('Recebido',brl(rec),'⬆️','ok')+kpi('A receber',brl(pend('r')),'💳','',FIN.filter(function(f){return f.t==='r'&&!f.pag}).length+' em aberto')+kpi('Pago',brl(pag),'⬇️','mut')+kpi('A pagar',brl(pend('p')),'🧾','warn',FIN.filter(function(f){return f.t==='p'&&!f.pag}).length+' em aberto')+kpi('Vencidos',brl(sum(venc,function(f){return f.valor})),'⏰',venc.length?'bad':'ok',plural(venc.length,'lançamento','lançamentos'))+kpi('Saldo realizado',brl(rec-pag),'⚖️',rec-pag>=0?'ok':'bad')+'</div>';
-  var s=series();h+='<div class="grid g2"><div class="card"><h2>Receitas × despesas</h2>'+vchart(s.map(function(x){return{l:x.l,v:[x.f,x.d]}}),[{l:'Receitas (faturamento)',c:'c1'},{l:'Despesas',c:'c2'}],kmil)+'</div>';
-  var cats=CATS.map(function(c){return{l:c,v:sum(FIN.filter(function(f){return f.t==='p'&&f.cat===c}),function(f){return f.valor})}}).filter(function(x){return x.v>0});
-  h+='<div class="card"><h2>Despesas por categoria</h2>'+hbars(cats,brl)+'</div></div>';
- }else if(finTab==='r'||finTab==='p'){
-  var L=FIN.filter(function(f){if(f.t!==finTab)return false;var s=situ(f);if(fS==='Pendente'&&s!=='Pendente')return false;if(fS==='Vencido'&&s!=='Vencido')return false;if(fS==='Quitado'&&!f.pag)return false;if(fC!=='Todas'&&f.cat!==fC)return false;var n=diff(f.venc,HOJE);if(fP==='7'&&!(n>=0&&n<=7))return false;if(fP==='mes'&&!sameMonth(f.venc))return false;if(fP==='ant'&&f.venc>=HOJE)return false;return true}).sort(function(a,b){return a.venc-b.venc});
-  h+='<div class="filters">'+fld('Situação','<select onchange="fS=this.value;render()">'+opts(['Todas','Pendente','Vencido','Quitado'],fS)+'</select>')+fld('Categoria','<select onchange="fC=this.value;render()">'+opts(['Todas'].concat(CATS),fC)+'</select>')+fld('Período','<select onchange="fP=this.value;render()"><option value="Todos">Todos</option><option value="7"'+(fP==='7'?' selected':'')+'>Vence em até 7 dias</option><option value="mes"'+(fP==='mes'?' selected':'')+'>Este mês</option><option value="ant"'+(fP==='ant'?' selected':'')+'>Já vencidos (data passada)</option></select>')+'<span class="sp"></span><span class="chip">Total: '+brl(sum(L,function(f){return f.valor}))+'</span></div>';
-  h+='<div class="tw"><table><thead><tr><th>Descrição</th><th>Categoria</th><th>OS</th><th class="n">Valor</th><th>Vencimento</th><th>Pagamento</th><th>Forma</th><th>Situação</th><th></th></tr></thead><tbody>'+(L.length?L.map(function(f){return '<tr><td>'+esc(f.desc)+'<br><span class="sm mu">'+esc(f.parte)+'</span></td><td>'+f.cat+'</td><td>'+(f.os?'<a href="#" onclick="openOS('+f.os+');return false">'+f.os+'</a>':'—')+'</td><td class="n"><b>'+brl(f.valor)+'</b></td><td class="nw">'+fd(f.venc)+'</td><td class="nw">'+fd(f.pag)+'</td><td class="nw">'+f.forma+'</td><td>'+situB(f)+'</td><td>'+(f.pag?'<span class="mu sm">—</span>':'<button class="btn sm ok" onclick="baixar('+f.id+')">Baixar</button>')+'</td></tr>'}).join(''):'<tr><td colspan="9" class="empty">Nenhum lançamento com esses filtros.</td></tr>')+'</tbody></table></div>';
- }else if(finTab==='fluxo'){
-  var mv=movimentos(),wk=[],ini=d(-41),saldo=SALDO_INI;
-  mv.forEach(function(m){if(m.dt<ini)saldo+=m.tipo==='e'?m.valor:-m.valor});var saldoIni=saldo;
-  for(var w=5;w>=0;w--){var a=d(-7*w-6),b=d(-7*w),it=mv.filter(function(m){return m.dt>=a&&m.dt<=b});wk.push({l:fd(a).slice(0,5),e:sum(it.filter(function(m){return m.tipo==='e'}),function(m){return m.valor}),s:sum(it.filter(function(m){return m.tipo==='s'}),function(m){return m.valor})})}
-  var te=sum(wk,function(x){return x.e}),ts=sum(wk,function(x){return x.s});
-  h+='<div class="kpis">'+kpi('Entradas (6 semanas)',brl(te),'⬆️','ok')+kpi('Saídas (6 semanas)',brl(ts),'⬇️','mut')+kpi('Resultado do período',brl(te-ts),'⚖️',te-ts>=0?'ok':'bad')+kpi('Saldo atual',brl(saldoIni+te-ts),'🏦')+'</div>';
-  h+='<div class="card"><h2>Entradas × saídas por semana</h2>'+vchart(wk.map(function(x){return{l:x.l,v:[x.e,x.s]}}),[{l:'Entradas',c:'c3'},{l:'Saídas',c:'c4'}],kmil)+'</div>';
-  var rows=mv.filter(function(m){return m.dt>=ini}),run=saldoIni;
-  h+='<div class="card mt"><h2>Extrato <small class="sm mu">saldo inicial em '+fd(ini)+': '+brl(saldoIni)+'</small></h2><div class="tw"><table><thead><tr><th>Data</th><th>Histórico</th><th class="n">Entrada</th><th class="n">Saída</th><th class="n">Saldo acumulado</th></tr></thead><tbody>'+rows.map(function(m){run+=m.tipo==='e'?m.valor:-m.valor;return '<tr><td class="nw">'+fd(m.dt)+'</td><td>'+esc(m.desc)+'</td><td class="n" style="color:var(--ok)">'+(m.tipo==='e'?brl(m.valor):'')+'</td><td class="n" style="color:var(--bad)">'+(m.tipo==='s'?brl(m.valor):'')+'</td><td class="n"><b>'+brl(run)+'</b></td></tr>'}).join('')+'</tbody></table></div><p class="sm mu">Movimentos consolidados das semanas anteriores são dados fictícios de exemplo.</p></div>';
- }else{
-  h+=lucroTable(OS);
- }
- return h;
-};
-function lucroTable(L){
- return '<div class="tw"><table><thead><tr><th>OS</th><th>Veículo</th><th class="n">Cobrado</th><th class="n">Recebido</th><th class="n">Peças</th><th class="n">Mão de obra</th><th class="n">Outros</th><th class="n">Custo total</th><th class="n">Lucro</th><th class="n">Margem</th></tr></thead><tbody>'+L.map(function(o){var l=lucro(o);return '<tr class="click" onclick="openOS('+o.id+')"><td><b>'+o.id+'</b></td><td class="nw">'+esc(o.veiculo)+'<br><span class="sm mu">'+esc(o.cliente)+'</span></td><td class="n">'+brl(o.cobrado)+'</td><td class="n">'+brl(o.recebido)+'</td><td class="n">'+brl(custoPecas(o))+'</td><td class="n">'+brl(o.mo)+'</td><td class="n">'+brl(outros(o))+'</td><td class="n">'+brl(custoTotal(o))+'</td><td class="n" style="color:'+(l>=0?'var(--ok)':'var(--bad)')+'"><b>'+brl(l)+'</b></td><td class="n">'+pct(margem(o))+'</td></tr>'}).join('')+
- '</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">'+brl(sum(L,function(o){return o.cobrado}))+'</td><td class="n">'+brl(sum(L,function(o){return o.recebido}))+'</td><td class="n">'+brl(sum(L,custoPecas))+'</td><td class="n">'+brl(sum(L,function(o){return o.mo}))+'</td><td class="n">'+brl(sum(L,outros))+'</td><td class="n">'+brl(sum(L,custoTotal))+'</td><td class="n">'+brl(sum(L,lucro))+'</td><td class="n">'+pct(sum(L,function(o){return o.cobrado})?sum(L,lucro)/sum(L,function(o){return o.cobrado})*100:0)+'</td></tr></tfoot></table></div>';
-}
-function baixar(id){var f=FIN.find(function(x){return x.id===id});if(!f||f.pag)return;f.pag=new Date(HOJE);
- if(f.t==='r'&&f.os){var o=getOS(f.os);o.recebido+=f.valor;o.hist.push({dt:new Date(),quem:quem(),txt:'Recebimento baixado: '+f.desc+' ('+brl(f.valor)+')'})}
- logA(f.t==='r'?'💰':'🧾',(f.t==='r'?'Recebido: ':'Pago: ')+f.desc+' — '+brl(f.valor));refresh();toast('Baixa registrada — '+brl(f.valor))}
-function dlgLanc(){showDlg('Novo lançamento','<div class="fg">'+fld('Tipo','<select id="ln_t"><option value="r">A receber</option><option value="p">A pagar</option></select>')+fld('Categoria','<select id="ln_cat">'+opts(CATS)+'</select>')+fld('Descrição *','<input id="ln_desc">',1)+fld('Cliente ou fornecedor *','<input id="ln_par" list="dlPar">')+'<datalist id="dlPar">'+CLIENTES.map(function(c){return '<option value="'+esc(c.nome)+'">'}).concat(SEGS.map(function(s){return '<option value="'+s.nome+'">'})).join('')+'</datalist>'+fld('Valor (R$) *','<input id="ln_val" inputmode="decimal">')+fld('Vencimento *','<input type="date" id="ln_venc" value="'+isoD(d(10))+'">')+fld('Forma de pagamento','<select id="ln_for">'+opts(FORMAS,'Boleto')+'</select>')+fld('OS vinculada','<select id="ln_os">'+osOpts('',1)+'</select>')+'<label class="f full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ln_q" style="width:20px;height:20px"> Já quitado hoje</label></div>','<button class="btn p" onclick="salvarLanc()">Salvar lançamento</button>')}
-function salvarLanc(){if(!need(['ln_desc','ln_par','ln_val','ln_venc']))return;var v=num('ln_val');if(v<=0)return toast('Informe um valor válido',1);
- var f={id:finSeq++,t:val('ln_t'),desc:val('ln_desc'),parte:val('ln_par'),cat:val('ln_cat'),os:val('ln_os')?+val('ln_os'):null,valor:v,venc:parseD(val('ln_venc')),pag:$('ln_q').checked?new Date(HOJE):null,forma:val('ln_for')};FIN.push(f);
- if(f.t==='r'&&f.pag&&f.os)getOS(f.os).recebido+=v;
- if(f.t==='p'&&f.os){var o=getOS(f.os);o.custos.push({desc:f.desc,valor:v})}
- finTab=f.t;logA('🧾','Lançamento '+(f.t==='r'?'a receber':'a pagar')+': '+f.desc);closeDlg();refresh();toast('Salvo com sucesso')}
+var finTab='resumo'; // a página e os lançamentos ficam em modulos/v2-financeiro.js
 
 /* ---------- Clientes ---------- */
 var cliTab='c';
@@ -641,8 +569,8 @@ PG.cli=function(){
  var SEGS=ORIGENS.slice(1).filter(function(n){return OS.some(function(o){return o.origem===n})}).map(function(n){return {nome:n}});
  var h=head('Clientes e seguradoras',plural(CLIENTES.length,'cliente','clientes')+' · '+plural(SEGS.length,'seguradora com veículos','seguradoras com veículos')+'.','<button class="btn p" onclick="dlgCli()">+ Novo cliente</button>');
  h+='<div class="tabs"><button class="'+(cliTab==='c'?'on':'')+'" onclick="cliTab=\'c\';render()">Clientes</button><button class="'+(cliTab==='s'?'on':'')+'" onclick="cliTab=\'s\';render()">Seguradoras</button></div>';
- if(cliTab==='c'){h+='<div class="tw"><table><thead><tr><th>Cliente</th><th>Telefone</th><th>E-mail</th><th>Cidade</th><th class="n">Veículos</th><th class="n">Em serviços</th><th>Cliente desde</th></tr></thead><tbody>'+(CLIENTES.length?'':'<tr><td colspan="7" class="empty">Nenhum cliente cadastrado ainda.</td></tr>')+CLIENTES.map(function(c){var os=OS.filter(function(o){return o.cliente===c.nome});return '<tr><td><div class="row" style="flex-wrap:nowrap"><span class="av" style="background:var(--pri2);color:var(--pri)">'+esc(ini(c.nome))+'</span><b>'+esc(c.nome)+'</b></div></td><td class="nw">'+esc(c.tel)+'</td><td>'+esc(c.email)+'</td><td>'+esc(c.cidade)+'</td><td class="n">'+(os.length?os.map(function(o){return '<a href="#" onclick="openOS('+o.id+');return false">OS '+o.id+'</a>'}).join(', '):'0')+'</td><td class="n">'+money(sum(os,function(o){return o.cobrado}))+'</td><td class="nw">'+fd(c.desde)+'</td></tr>'}).join('')+'</tbody></table></div>'}
- else{h+='<div class="tw"><table><thead><tr><th>Seguradora</th><th class="n">Veículos (total)</th><th class="n">Em andamento</th><th class="n">Valor em serviços</th></tr></thead><tbody>'+(SEGS.length?'':'<tr><td colspan="4" class="empty">Nenhum veículo de seguradora cadastrado ainda.</td></tr>')+SEGS.map(function(s){var os=OS.filter(function(o){return o.origem===s.nome});return '<tr><td><b>🛡️ '+esc(s.nome)+'</b></td><td class="n">'+os.length+'</td><td class="n">'+os.filter(naOficina).length+'</td><td class="n">'+money(sum(os,function(o){return o.cobrado}))+'</td></tr>'}).join('')+'</tbody></table></div>'}
+ if(cliTab==='c'){h+='<div class="tw"><table><thead><tr><th>Cliente</th><th>Telefone</th><th>E-mail</th><th>Cidade</th><th class="n">Veículos</th><th class="n">Aprovado em serviços</th><th>Cliente desde</th></tr></thead><tbody>'+(CLIENTES.length?'':'<tr><td colspan="7" class="empty">Nenhum cliente cadastrado ainda.</td></tr>')+CLIENTES.map(function(c){var os=OS.filter(function(o){return o.cliente===c.nome});return '<tr><td><div class="row" style="flex-wrap:nowrap"><span class="av" style="background:var(--pri2);color:var(--pri)">'+esc(ini(c.nome))+'</span><b>'+esc(c.nome)+'</b></div></td><td class="nw">'+esc(c.tel)+'</td><td>'+esc(c.email)+'</td><td>'+esc(c.cidade)+'</td><td class="n">'+(os.length?os.map(function(o){return '<a href="#" onclick="openOS('+o.id+');return false">OS '+o.id+'</a>'}).join(', '):'0')+'</td><td class="n">'+money(sum(os,function(o){return recusada(o)?0:V2N.fin.receita(o)}))+'</td><td class="nw">'+fd(c.desde)+'</td></tr>'}).join('')+'</tbody></table></div>'}
+ else{h+='<div class="tw"><table><thead><tr><th>Seguradora</th><th class="n">Veículos (total)</th><th class="n">Em andamento</th><th class="n">Aprovado em serviços</th></tr></thead><tbody>'+(SEGS.length?'':'<tr><td colspan="4" class="empty">Nenhum veículo de seguradora cadastrado ainda.</td></tr>')+SEGS.map(function(s){var os=OS.filter(function(o){return o.origem===s.nome});return '<tr><td><b>🛡️ '+esc(s.nome)+'</b></td><td class="n">'+os.length+'</td><td class="n">'+os.filter(naOficina).length+'</td><td class="n">'+money(sum(os,function(o){return recusada(o)?0:V2N.fin.receita(o)}))+'</td></tr>'}).join('')+'</tbody></table></div>'}
  return h;
 };
 function dlgCli(){showDlg('Novo cliente','<div class="fg">'+fld('Nome ou razão social *','<input id="nc_nome">',1)+fld('Telefone *','<input id="nc_tel">')+fld('E-mail','<input id="nc_mail" type="email">')+fld('Cidade','<input id="nc_cid">')+fld('CPF/CNPJ','<input id="nc_doc">')+'</div>','<button class="btn p" onclick="salvarCli()">Salvar cliente</button>')}
@@ -687,7 +615,7 @@ function agendar(i){var dt=val('tp_dt')?new Date(val('tp_dt')):d(1);if(isNaN(dt)
 
 /* ---------- Equipe ---------- */
 PG.equipe=function(){
- var h=head('Equipe',FUNC.length+' funcionários · clique em um nome para abrir a ficha.','<button class="btn p" onclick="dlgFunc()">+ Funcionário</button>');
+ var h=head('Equipe',FUNC.length+' funcionários · clique em um nome para abrir a ficha.','<button class="btn" onclick="finIrDesp(\'folha\')">Pagamentos</button><button class="btn p" onclick="dlgFunc()">+ Funcionário</button>');
  h+='<div class="tw"><table><thead><tr><th>Funcionário</th><th>Cargo</th><th>Admissão</th><th>Situação</th><th>Registros (30 dias)</th><th class="n">Atividades concluídas (30 dias)</th></tr></thead><tbody>'+(FUNC.length?'':'<tr><td colspan="6" class="empty">Nenhum funcionário cadastrado ainda.</td></tr>')+FUNC.map(function(f){return '<tr class="click" onclick="openFunc('+f.id+')"><td><div class="row" style="flex-wrap:nowrap"><span class="av">'+esc(ini(f.nome))+'</span><b>'+esc(f.nome)+'</b></div></td><td>'+esc(f.cargo)+'</td><td class="nw">'+fd(f.adm)+'</td><td><span class="b '+(f.situ==='Ativo'?'ok':'warn')+'">'+f.situ+'</span></td><td class="sm">'+prodReal(f).txt+'</td><td class="n">'+prodReal(f).n+'</td></tr>'}).join('')+'</tbody></table></div>';
  return h;
 };
@@ -695,7 +623,7 @@ function openFunc(id,keep){var f=FUNC.find(function(x){return x.id===id});if(!f)
  var oc=OCORR.filter(function(o){return o.func===f.nome}),dc=DOCS.filter(function(x){return x.func===f.nome}),rc=RECIBOS.filter(function(r){return r.nome===f.nome});
  var b='<div class="info">'+[['Cargo',esc(f.cargo)],['Admissão',fd(f.adm)],['Situação',f.situ],['Tempo de casa',plural(Math.floor(diff(HOJE,f.adm)/365),'ano','anos')],['CPF',f.cpf],['Telefone',esc(f.tel)],['Salário',money(f.salario)],['Atividades (30 dias)',prodReal(f).txt]].map(function(x){return '<div><small>'+x[0]+'</small><b>'+x[1]+'</b></div>'}).join('')+'</div>';
  b+='<div class="grid g2 mt"><div class="card"><h2>Histórico profissional</h2><ul style="margin:0;padding-left:20px">'+f.hist.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul></div><div class="card"><h2>Ocorrências</h2>'+(oc.length?oc.map(function(o){return '<div class="act"><span class="b warn">'+o.tipo+'</span><span>'+esc(o.desc)+'</span><time>'+fd(o.data)+'</time></div>'}).join(''):'<div class="empty">Sem ocorrências.</div>')+'</div></div>';
- b+='<div class="grid g2 mt"><div class="card"><h2>Advertências e documentos</h2>'+(dc.length?dc.map(function(x){return '<div class="act"><span>'+(x.assinado?'✅':'✍️')+'</span><span>'+esc(x.tipo)+'<br><span class="sm mu">'+fd(x.criado)+'</span></span><span class="sp"></span><span class="b '+(x.assinado?'ok':'warn')+'">'+(x.assinado?'Assinado':'Pendente de assinatura')+'</span></div>'}).join(''):'<div class="empty">Nenhum documento.</div>')+'</div><div class="card"><h2>Recibos recentes</h2>'+(rc.length?rc.map(function(r){return '<div class="act"><span>🧾</span><span>'+esc(r.tipo)+' · '+fd(r.data)+'</span><time>'+money(r.bruto-r.desc)+'</time></div>'}).join(''):'<div class="empty">Nenhum recibo.</div>')+'</div></div>';
+ b+='<div class="grid g2 mt"><div class="card"><h2>Advertências e documentos</h2>'+(dc.length?dc.map(function(x){return '<div class="act"><span>'+(x.assinado?'✅':'✍️')+'</span><span>'+esc(x.tipo)+'<br><span class="sm mu">'+fd(x.criado)+'</span></span><span class="sp"></span><span class="b '+(x.assinado?'ok':'warn')+'">'+(x.assinado?'Assinado':'Pendente de assinatura')+'</span></div>'}).join(''):'<div class="empty">Nenhum documento.</div>')+'</div><div class="card"><h2>Recibos recentes</h2>'+(rc.length?rc.map(function(r){return '<div class="act"><span>🧾</span><span>'+esc(r.tipo)+' · '+fd(r.data)+'</span><time>'+money(r.bruto-r.desc)+'</time></div>'}).join(''):'<div class="empty">Nenhum recibo.</div>')+'</div></div>'+finFunc(f);
  showModal('🧑‍🔧 '+esc(f.nome),b,'',true)}
 function dlgFunc(){showDlg('Novo funcionário','<div class="fg">'+fld('Nome completo *','<input id="nf_nome">',1)+fld('Cargo','<select id="nf_cargo">'+opts(CARGOS)+'</select>')+fld('Admissão *','<input type="date" id="nf_adm" value="'+isoD(HOJE)+'">')+fld('Telefone','<input id="nf_tel">')+fld('CPF','<input id="nf_cpf">')+(isAdm()?fld('Salário (R$)','<input id="nf_sal" inputmode="decimal">'):'')+'</div>','<button class="btn p" onclick="salvarFunc()">Salvar funcionário</button>')}
 function salvarFunc(){if(!need(['nf_nome','nf_adm']))return;var id=(FUNC.length?Math.max.apply(null,FUNC.map(function(f){return f.id})):0)+1;FUNC.push({id:id,nome:val('nf_nome'),cargo:val('nf_cargo'),adm:parseD(val('nf_adm')),situ:'Ativo',prod:70,tarefas:0,salario:isAdm()?num('nf_sal'):0,cpf:val('nf_cpf')||'—',tel:val('nf_tel')||'—',hist:['Admitido(a) como '+val('nf_cargo')+' ('+parseD(val('nf_adm')).getFullYear()+')']});logA('👷','Funcionário cadastrado: '+val('nf_nome'));closeDlg();refresh();toast('Salvo com sucesso')}
@@ -704,9 +632,9 @@ function salvarFunc(){if(!need(['nf_nome','nf_adm']))return;var id=(FUNC.length?
 var TIPOS_OC=['Falta justificada','Falta injustificada','Atraso','Saída antecipada','Desrespeito','Descumprimento de normas'];
 var TIPOS_DOC=['Advertência por falta','Advertência por atraso','Advertência por desrespeito','Advertência por descumprimento de normas','Suspensão disciplinar','Notificação formal'];
 PG.rh=function(){
- var prox=new Date(HOJE.getFullYear(),HOJE.getMonth()+1,5),folhaMes=sum(FIN.filter(function(f){return f.cat==='Folha'&&sameMonth(f.pag||f.venc)}),function(f){return f.valor})+sum(RECIBOS.filter(function(r){return sameMonth(r.data)}),function(r){return r.bruto-r.desc});
+ var prox=new Date(HOJE.getFullYear(),HOJE.getMonth()+1,5),folhaMes=finPagoFuncMes(); // só o que foi pago; recibo é documento, não soma de novo
  var h=head('RH / Departamento Pessoal','Ocorrências, advertências e documentos da equipe.');
- h+='<div class="kpis">'+kpi('Funcionários',FUNC.length,'👷')+kpi('Advertências',DOCS.filter(function(x){return x.tipo.indexOf('Advertência')===0}).length,'⚠️','warn')+kpi('Suspensões',DOCS.filter(function(x){return x.tipo==='Suspensão disciplinar'}).length,'⛔','bad')+kpi('Pagamentos do mês',brl(folhaMes),'💸','mut','folha + recibos')+kpi('Próximo pagamento',fd(prox),'📅','',brl(sum(FUNC,function(f){return f.salario}))+' (folha)')+'</div>';
+ h+='<div class="kpis">'+kpi('Funcionários',FUNC.length,'👷')+kpi('Advertências',DOCS.filter(function(x){return x.tipo.indexOf('Advertência')===0}).length,'⚠️','warn')+kpi('Suspensões',DOCS.filter(function(x){return x.tipo==='Suspensão disciplinar'}).length,'⛔','bad')+kpi('Pagamentos do mês',brl(folhaMes),'💸','mut','pagos à equipe')+kpi('Próximo pagamento',fd(prox),'📅','',brl(sum(FUNC,function(f){return f.salario}))+' (folha)')+'</div>';
  h+='<div class="grid g2"><div class="card"><h2>Registrar ocorrência</h2><div class="fg">'+fld('Funcionário','<select id="oc_f">'+FUNC.map(function(f){return '<option>'+esc(f.nome)+'</option>'}).join('')+'</select>')+fld('Tipo','<select id="oc_t">'+opts(TIPOS_OC)+'</select>')+fld('Data','<input type="date" id="oc_d" value="'+isoD(HOJE)+'">')+fld('Descrição *','<input id="oc_desc" placeholder="O que aconteceu">')+'</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn p" onclick="salvarOcorr()">Registrar ocorrência</button></div></div>';
  h+='<div class="card"><h2>Gerador de advertência</h2><div class="fg">'+fld('Funcionário','<select id="gd_f">'+FUNC.map(function(f){return '<option>'+esc(f.nome)+'</option>'}).join('')+'</select>')+fld('Documento','<select id="gd_t" onchange="$(\'gd_dw\').style.display=this.value===\'Suspensão disciplinar\'?\'\':\'none\'">'+opts(TIPOS_DOC)+'</select>')+fld('Data do fato','<input type="date" id="gd_d" value="'+isoD(HOJE)+'">')+'<label class="f" id="gd_dw" style="display:none">Dias de suspensão<input type="number" id="gd_dias" min="1" max="30" value="1"></label>'+fld('Motivo / detalhes *','<input id="gd_m" placeholder="Ex.: atraso de 40 minutos sem justificativa">',1)+'</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn p" onclick="gerarDoc()">Gerar documento</button></div></div></div>';
  h+='<div class="grid g2 mt"><div class="card"><h2>Ocorrências registradas</h2><div class="tw sm"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th>Descrição</th></tr></thead><tbody>'+OCORR.slice().sort(function(a,b){return b.data-a.data}).map(function(o){return '<tr><td class="nw">'+fd(o.data)+'</td><td class="nw">'+esc(o.func)+'</td><td><span class="b '+(/injust|Desresp|Descump/.test(o.tipo)?'bad':'warn')+'">'+o.tipo+'</span></td><td>'+esc(o.desc)+'</td></tr>'}).join('')+'</tbody></table></div></div>';
@@ -809,12 +737,12 @@ function inPer(dt){if(relP==='tudo'||!dt)return true;if(relP==='mes')return same
 function relRows(){
  var H,R;
  if(relT==='veic'){H=['OS','Cliente','Veículo','Placa','Origem','Entrada','Etapa','Dias'];R=OS.filter(function(o){return inPer(o.entrada)}).map(function(o){return [o.id,o.cliente,o.veiculo,o.placa,o.origem,fd(o.entrada),nomeEtapa(o),diasOS(o)]})}
- else if(relT==='lucro'){H=['OS','Veículo','Cobrado','Recebido','Custo total','Lucro','Margem'];R=OS.filter(function(o){return inPer(o.entrada)}).map(function(o){return [o.id,o.veiculo,brl(o.cobrado),brl(o.recebido),brl(custoTotal(o)),brl(lucro(o)),pct(margem(o))]})}
+ else if(relT==='lucro'){H=['OS','Veículo','Entrega','Receita da oficina','Recebido','Custos diretos','Lucro bruto','Margem'];var F=V2N.fin,nd=function(v,f){return v==null?'a apurar':(f||brl)(v)};R=OS.filter(function(o){return F.entregue(o)&&o.entregue&&inPer(o.entregue)}).map(function(o){return [o.id,o.veiculo,fd(o.entregue),nd(F.receita(o)),brl(F.recebido(o)),F.completo(o)?brl(F.custos(o)):'a apurar',nd(F.lucro(o)),nd(F.margem(o),pct)]})}
  else if(relT==='estoque'){H=['Código','Peça','Qtd','Mínimo','Custo','Situação','Saídas no período'];R=ESTOQUE.map(function(p){return [p.cod,p.nome,p.qtd,p.min,brl(p.custo),estSitu(p)[0],sum(MOVS.filter(function(m){return m.cod===p.cod&&m.tipo==='Saída'&&inPer(m.dt)}),function(m){return m.qtd})]})}
  else if(relT==='prod'){H=['Funcionário','Cargo','Registros (30 dias)','Atividades concluídas (30 dias)','Ocorrências'];R=FUNC.map(function(f){return [f.nome,f.cargo,prodReal(f).txt,prodReal(f).n,OCORR.filter(function(o){return o.func===f.nome&&inPer(o.data)}).length]})}
  else if(relT==='func'){H=['Funcionário','Função','OS','Placa','Parte do serviço','Início','Fim','Tempo'];R=TAR.lista.filter(function(t){return t.situacao==='concluida'&&inPer(t.concluida_em)}).sort(function(a,b){return b.concluida_em-a.concluida_em}).map(function(t){var o=getOS(t.os_id)||{};return [nomeU(t.concluida_por),nomeF(t.funcao_id),t.os_id,o.placa||'—',t.descricao,fdhc(t.iniciada_em),fdhc(t.concluida_em),duracao(t.iniciada_em,t.concluida_em)]})}
  else if(relT==='adv'){H=['Data','Funcionário','Tipo','Detalhe','Situação'];R=OCORR.filter(function(o){return inPer(o.data)}).map(function(o){return [fd(o.data),o.func,o.tipo,o.desc,'Ocorrência']}).concat(DOCS.filter(function(x){return inPer(x.criado)}).map(function(x){return [fd(x.criado),x.func,x.tipo,x.motivo,x.assinado?'Assinado':'Pendente']}))}
- else if(relT==='pag'){H=['Vencimento','Descrição','Fornecedor','Categoria','Valor','Pagamento','Situação'];R=FIN.filter(function(f){return f.t==='p'&&inPer(f.venc)}).map(function(f){return [fd(f.venc),f.desc,f.parte,f.cat,brl(f.valor),fd(f.pag),situ(f)]})}
+ else if(relT==='pag'){H=['Vencimento','Descrição','Fornecedor','Categoria','Valor','Pagamento','Situação'];R=FIN.filter(function(f){return f.t==='p'&&inPer(f.venc)}).map(function(f){return [fd(f.venc),f.desc,f.parte,V2N.fin.catDe(f),f.semValor?'a informar':brl(f.valor),fd(f.pag),situ(f)]})}
  else{H=['Data','Cliente','OS','Nota','Comentário'];R=AVAL.filter(function(a){return inPer(a.data)}).map(function(a){return [fd(a.data),a.cliente,a.os||'—',a.nota+' ★',a.coment]})}
  return {H:H,R:R};
 }
@@ -823,7 +751,7 @@ PG.rel=function(){
  var h=head('Relatórios','Escolha o relatório e o período. Os dados vêm dos mesmos módulos do sistema.','<button class="btn p" onclick="exportar()">⤓ Exportar demonstrativo</button>');
  h+='<div class="filters">'+fld('Relatório','<select onchange="relT=this.value;render()">'+RELS.map(function(r){return '<option value="'+r[0]+'"'+(relT===r[0]?' selected':'')+'>'+r[1]+'</option>'}).join('')+'</select>')+fld('Período','<select onchange="relP=this.value;render()">'+[['mes','Mês atual'],['30','Últimos 30 dias'],['90','Últimos 90 dias'],['tudo','Todo o período']].map(function(p){return '<option value="'+p[0]+'"'+(relP===p[0]?' selected':'')+'>'+p[1]+'</option>'}).join('')+'</select>')+'<span class="sp"></span><span class="chip">'+plural(t.R.length,'registro','registros')+'</span></div>';
  h+='<div class="tw"><table><thead><tr>'+t.H.map(function(x){return '<th>'+x+'</th>'}).join('')+'</tr></thead><tbody>'+(t.R.length?t.R.map(function(r){return '<tr>'+r.map(function(c){return '<td>'+esc(c)+'</td>'}).join('')+'</tr>'}).join(''):'<tr><td colspan="'+t.H.length+'" class="empty">Sem registros no período.</td></tr>')+'</tbody></table></div>';
- if(relT==='lucro'){var L=OS.filter(function(o){return inPer(o.entrada)});h+='<div class="kpis mt">'+kpi('Faturamento',brl(sum(L,function(o){return o.cobrado})),'💵')+kpi('Custos',brl(sum(L,custoTotal)),'📉','mut')+kpi('Lucro',brl(sum(L,lucro)),'📈','ok')+'</div>'}
+ if(relT==='lucro'){var F=V2N.fin,L=OS.filter(function(o){return F.entregue(o)&&o.entregue&&inPer(o.entregue)}),C=L.filter(F.completo);h+='<div class="kpis mt">'+kpi('Receita dos entregues',brl(sum(L,F.receita)),'💵')+kpi('Custos diretos',brl(sum(L,F.custos)),'📉','mut')+kpi('Lucro bruto',C.length===L.length?brl(sum(L,F.lucro)):'A apurar','📈',C.length===L.length?'ok':'warn',C.length+' de '+L.length+' veículos com valores completos')+'</div>'}
  return h;
 };
 function exportar(){var t=relRows(),nome=RELS.find(function(r){return r[0]===relT})[1];var csv=[t.H.join(';')].concat(t.R.map(function(r){return r.map(function(c){return String(c).replace(/;/g,',')}).join(';')})).join('\n');
@@ -1260,7 +1188,7 @@ function aplicarOrcamento(osId){
  serv.forEach(function(s){var t=s.nome+' — '+descServ(s);if(o.sol.indexOf(t)<0)o.sol.push(t)});
  o.orcNum=d.numero||o.orcNum||'';o.orcData=d.data||o.orcData||'';
  o.orc={totalPecas:d.totalPecas,totalMO:d.totalMO,totalGeral:d.totalGeral,horasMO:d.horasMO,maoDeObra:d.maoDeObra};
- if(!o.cobrado&&d.totalGeral)o.cobrado=d.totalGeral;
+ if(!o.cobrado&&d.totalGeral)o.cobrado=d.totalGeral;orcImportado(o,d.totalGeral); // valor orçado; a aprovação é informada à parte
  if(!o.mo&&d.totalMO)o.mo=d.totalMO;
  o.hist.push({dt:new Date(),quem:quem(),txt:'Orçamento Cilia nº '+(d.numero||'?')+' importado: '+plural(novas,'peça','peças')+(repetidas?' ('+repetidas+' já existiam)':'')+', '+plural(serv.length,'serviço de reparo/pintura','serviços de reparo/pintura')});
  logA('📄','Orçamento '+(d.numero||'')+' importado na OS '+o.id);
@@ -1497,6 +1425,7 @@ function iniciar(sessao,renovou){ // sessao: a que acabou de ser criada no login
     ABA.removeItem(CH_TENT);
     $('login').classList.remove('on');$('login').innerHTML='';
     var h=(location.hash||'').slice(1);page=menu().some(function(m){return m[0]===h&&(!m[3]||isAdm())})?h:menu()[0][0];
+    if(isAdm())finGerar(); // despesas que se repetem todo mês
     render();conectarSis();if(!isAdm())processarFila();
    });
   });
@@ -1510,7 +1439,7 @@ function iniciar(sessao,renovou){ // sessao: a que acabou de ser criada no login
  }).then(function(){clearTimeout(demora)});
 }
 // Funções do administrador: se alguém sem o papel chamar pelo console, a tela recusa (e o banco também recusa).
-['novoVeiculo','salvarVeiculo','importarOrcamento','aplicarOrcamento','marcarChegada','mudarDataChegada','mudarFornec','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgReceb','salvarReceb','dlgCusto','salvarCusto','dlgPeca','salvarPeca','dlgMov','salvarMov','baixar','dlgLanc','salvarLanc','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','corrigirRecibo','salvarCorrecaoRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS','moverEtapa'].forEach(function(n){
+['novoVeiculo','salvarVeiculo','importarOrcamento','aplicarOrcamento','marcarChegada','mudarDataChegada','mudarFornec','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgPeca','salvarPeca','dlgMov','salvarMov','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','corrigirRecibo','salvarCorrecaoRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS','moverEtapa'].forEach(function(n){
  var f=window[n];if(typeof f!=='function')return;
  window[n]=function(){if(!isAdm()){toast('Somente o administrador geral pode fazer isso.',1);return}return f.apply(this,arguments)};
 });
@@ -1520,11 +1449,12 @@ function iniciar(sessao,renovou){ // sessao: a que acabou de ser criada no login
 <script src="../modulos/v2-producao.js"></script>
 <script src="../modulos/v2-planejamento.js"></script>
 <script src="../modulos/v2-gestao.js"></script>
+<script src="../modulos/v2-financeiro.js"></script>
 <script src="../modulos/v2-painel.js"></script>
 <script>
 /* ================= Início ================= */
 // módulo que não carregou (internet falhou no meio): não abrir o sistema pela metade
-var FALTOU=['V2N','kbMover','salvarCompetencias','salvarChecklists','iniciarPainelTV'].some(function(k){return !window[k]});
+var FALTOU=['V2N','kbMover','salvarCompetencias','salvarChecklists','finPainel','iniciarPainelTV'].some(function(k){return !window[k]});
 if(FALTOU){document.body.innerHTML='<div id="faltou" style="max-width:420px;margin:18vh auto;padding:24px;text-align:center;font-family:sans-serif"><h2>O sistema não carregou por completo</h2><p>A conexão falhou durante a abertura. Nenhum dado foi alterado.</p><button class="btn p" style="min-height:44px" onclick="location.reload()">Recarregar</button><p style="margin-top:28px;font-size:11px;color:#94a3b8;font-weight:400">Desenvolvido por Gustavo Ferreira</p></div>'}
 else if(!sb||!window.CONFIG){telaLogin('Não foi possível carregar o sistema. Verifique a conexão com a internet e recarregue a página.')}
 else{

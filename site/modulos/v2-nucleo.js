@@ -310,7 +310,7 @@ var GRUPOS = [
   ['Visão geral', [['dashboard', 'painel'], ['producao', 'producao'], ['plano', 'plano']]],
   ['Oficina', [['os', 'carro'], ['kanban', 'kanban'], ['resolucao', 'alerta'], ['cabine', 'cabine'], ['qualidade', 'qualidade'], ['pecas', 'peca'], ['estoque', 'caixa'], ['terminal', 'tarefa']]],
   ['Comercial', [['cli', 'pessoas'], ['seguradoras', 'escudo'], ['whatsapp', 'conversa']]],
-  ['Gestão', [['fin', 'dinheiro'], ['recibos', 'recibo'], ['equipe', 'equipe'], ['parceiros', 'parceiro'], ['rh', 'rh']]],
+  ['Gestão', [['fin', 'dinheiro'], ['despesas', 'recibo'], ['recibos', 'recibo'], ['equipe', 'equipe'], ['parceiros', 'parceiro'], ['rh', 'rh']]],
   ['Relacionamento', [['atend', 'estrela'], ['mkt', 'camera']]],
   ['Inteligência gerencial', [['rel', 'grafico'], ['indicadores', 'indicador'], ['encerramento', 'fechar']]],
   ['Sistema', [['levantamento', 'lista'], ['tv', 'tv'], ['acesso', 'cadeado'], ['config', 'engrenagem']]]

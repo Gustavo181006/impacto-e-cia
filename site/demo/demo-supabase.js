@@ -7,7 +7,7 @@
    Os dados fictícios são criados na primeira visita, com datas relativas ao dia de hoje. */
 (function () {
   'use strict';
-  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', GUARDA = null, FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 4;
+  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', GUARDA = null, FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 5;
   var CENARIOS = { completa: 'Oficina completa', reduzida: 'Equipe reduzida' };
   function cenario() { var c = ler(CEN); return CENARIOS[c] ? c : 'completa'; }
   var mem = {};
@@ -459,7 +459,15 @@
         onAuthStateChange: function (f) { ouvintes.push(f); return { data: { subscription: { unsubscribe: function () { ouvintes = ouvintes.filter(function (x) { return x !== f; }); } } } }; }
       },
       storage: {
-        from: function () {
+        from: function (balde) {
+          if (balde === 'financeiro') { // só o administrador, como no banco
+            var fora = function () { abrir(); return papel(uidAtual()) === 'admin' ? null : { data: null, error: { statusCode: '403', message: 'new row violates row-level security policy' } }; };
+            return {
+              upload: function (p, a) { return depois(null).then(function () { return fora() || new Promise(function (ok, no) { var l = new FileReader(); l.onload = function () { gravar(FOTO + 'fin-' + p, l.result); ok({ data: { path: p }, error: null }); }; l.onerror = no; l.readAsDataURL(a); }); }); },
+              createSignedUrl: function (p) { return depois(null).then(function () { return fora() || fetch(ler(FOTO + 'fin-' + p)).then(function (x) { return x.blob(); }).then(function (b) { return { data: { signedUrl: URL.createObjectURL(b) }, error: null }; }); }); },
+              remove: function (l) { return depois(null).then(function () { return fora() || (l.forEach(function (p) { try { localStorage.removeItem(FOTO + 'fin-' + p); } catch (e) {} }), { data: [], error: null }); }); }
+            };
+          }
           return {
             upload: function (path, blob) {
               return depois(null).then(function () {
@@ -677,19 +685,29 @@
     ESTOQUE.forEach(function (p, i) { if (i % 2 === 0) MOVS.push({ dt: iso(-25 + i, 11, 0), cod: p.cod, nome: p.nome, tipo: 'Entrada', qtd: Math.max(2, Math.round(p.min * 1.5)), os: null, quem: 'Paula Mendes' }); });
     MOVS.sort(function (a, b) { return a.dt < b.dt ? 1 : -1; });
 
-    // contas a pagar e outras entradas
+    // financeiro fictício: despesas por mês de competência, folha por funcionário e receitas avulsas
+    var ymx = function (n, dd) { var x = new Date(H.getFullYear(), H.getMonth() + n, 1), u = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); if (dd) x.setDate(Math.min(dd, u)); return x; };
+    var cmp = function (n) { var x = ymx(n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0'); };
+    var REC = [], despesa = function (d) { var f = Object.assign({ id: ++fin, t: 'p', os: null, pag: null, forma: 'Boleto', parte: '—', obs: '' }, d); f.venc = f.venc.toISOString(); if (f.pag) f.pag = f.pag.toISOString(); FIN.push(f); return f; };
+    var hoje0 = new Date(H.getFullYear(), H.getMonth(), H.getDate()), seVenceu = function (x) { return x <= hoje0 ? x : null; };
+    [['Aluguel do galpão', 'Aluguel', 'Imobiliária Exemplo', 3800, 10], ['Internet e telefone', 'Internet e telefone', 'Provedor de internet', 189.9, 15], ['Contador', 'Outras despesas', 'Escritório de contabilidade', 650, 10], ['Energia elétrica (cabine de pintura)', 'Energia elétrica', 'Companhia de energia', null, 20]].forEach(function (c, i) {
+      REC.push({ id: i + 1, desc: c[0], cat: c[1], valor: c[3], dia: c[4], dm: 0, parte: c[2], forma: 'Boleto', tipo: null, ini: cmp(-3), fim: null, pulados: [] });
+      for (var n = -3; n <= 1; n++) { var x = ymx(n, c[4]), v = c[3] != null ? c[3] : n < 1 ? 1460 + n * 45 : null, f = despesa({ desc: c[0], cat: c[1], parte: c[2], comp: cmp(n), venc: x, valor: v || 0, pag: v ? seVenceu(x) : null, rec: i + 1 }); if (v == null) f.semValor = true; }
+    });
+    for (var mm = -3; mm <= 0; mm++) {
+      [['Água e esgoto', 'Água', 'Serviço de água', 310, 12], ['Compra de tintas e vernizes', 'Materiais e insumos', 'Distribuidora de Tintas Exemplo', 2380 + mm * 110, 8], ['Imposto mensal (exemplo)', 'Impostos e taxas', '—', 2900 + mm * 60, 20]].forEach(function (c) { var x = ymx(mm, c[4]); despesa({ desc: c[0], cat: c[1], parte: c[2], comp: cmp(mm), venc: x, valor: c[3], pag: seVenceu(x) }); });
+      FUNC.forEach(function (f) { if (f.situ !== 'Ativo' || new Date(f.adm) >= ymx(mm + 1)) return; var x = ymx(mm + 1, 5); despesa({ desc: 'Salário — ' + f.nome, cat: 'Pagamento dos funcionários', parte: f.nome, func: f.id, nat: 'salario', comp: cmp(mm), venc: x, valor: f.salario, pag: seVenceu(x), forma: 'PIX' }); });
+    }
+    (function () { var dt = dia(-15), c = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0'), s = FIN.find(function (f) { return f.func === 5 && f.comp === c; }); // adiantamento já pago (recibo nº 1)
+      if (s) { s.valor -= 1500; despesa({ desc: s.desc, cat: s.cat, parte: s.parte, func: 5, nat: 'salario', comp: c, venc: new Date(s.venc), valor: 1500, pag: dt, forma: 'PIX', recibo: 1, obs: 'Recibo nº 0001' }); } })();
+    [0, 1, 2].forEach(function (k) { var x = ymx(k - 1, 25); despesa({ desc: 'Compressor novo (' + (k + 1) + '/3)', cat: 'Equipamentos e manutenção', parte: 'Compressores Exemplo', comp: cmp(k - 1), venc: x, valor: 540, pag: k ? null : seVenceu(x), parc: { n: k + 1, de: 3, g: 1 } }); });
+    despesa({ desc: 'Lixas, fitas e mascaramento', cat: 'Peças', parte: 'Comercial Automotivo Exemplo', venc: dia(-1), valor: 860, forma: 'PIX' }); // lançamento no formato antigo, sem competência
     var CONTAS = [
-      ['p', 'Aluguel do galpão', 'Imobiliária Exemplo', 'Operacional', 3800, -18, -18, 'Boleto'], ['p', 'Aluguel do galpão', 'Imobiliária Exemplo', 'Operacional', 3800, 12, null, 'Boleto'],
-      ['p', 'Energia elétrica (cabine de pintura)', 'Companhia de energia', 'Operacional', 1460, -6, -7, 'Boleto'], ['p', 'Energia elétrica (cabine de pintura)', 'Companhia de energia', 'Operacional', 1520, 24, null, 'Boleto'],
-      ['p', 'Água e esgoto', 'Serviço de água', 'Operacional', 310, -3, null, 'Boleto'], ['p', 'Internet e telefone', 'Provedor de internet', 'Operacional', 189.9, 8, null, 'Boleto'],
-      ['p', 'Compra de tintas e vernizes', 'Distribuidora de Tintas Exemplo', 'Peças', 2380, -12, -12, 'Boleto'], ['p', 'Compra de tintas e vernizes', 'Distribuidora de Tintas Exemplo', 'Peças', 1940, 6, null, 'Boleto'],
-      ['p', 'Lixas, fitas e mascaramento', 'Comercial Automotivo Exemplo', 'Peças', 860, -1, null, 'PIX'], ['p', 'Manutenção do compressor', 'Manutenção de Compressores Exemplo', 'Serviços', 540, 15, null, 'PIX'],
-      ['p', 'Folha de pagamento do mês anterior', 'Equipe', 'Folha', 27100, -14, -14, 'Transferência'], ['p', 'Folha de pagamento do mês', 'Equipe', 'Folha', 27100, 16, null, 'Transferência'],
-      ['p', 'Contador', 'Escritório de contabilidade', 'Serviços', 650, -9, -9, 'PIX'],
       ['r', 'Polimento avulso — balcão', 'Cliente de balcão', 'Serviços', 350, -5, -5, 'PIX'], ['r', 'Retoque de riscos — balcão', 'Cliente de balcão', 'Serviços', 220, -11, -11, 'Dinheiro'],
       ['r', 'Reparo de frota (3 vans)', 'Transportadora Exemplo Ltda', 'Serviços', 4800, -4, null, 'Boleto'], ['r', 'Reparo de frota (2 caminhonetes)', 'Transportadora Exemplo Ltda', 'Serviços', 3900, 18, null, 'Boleto']
     ];
     CONTAS.forEach(function (c) { FIN.push({ id: ++fin, t: c[0], desc: c[1], parte: c[2], cat: c[3], os: null, valor: c[4], venc: iso(c[5]), pag: c[6] == null ? null : iso(c[6]), forma: c[7] }); });
+    for (mm = -3; mm <= 0; mm++) { var xf = ymx(mm, 3); FIN.push({ id: ++fin, t: 'r', desc: 'Contrato mensal de frota (exemplo)', parte: 'Transportadora Exemplo Ltda', cat: 'Serviços', os: null, valor: 44500 + mm * 1300, venc: xf.toISOString(), pag: seVenceu(xf) && xf.toISOString(), forma: 'Transferência' }); }
     var CAIXA = [{ dt: iso(-20, 10), desc: 'Aporte para capital de giro', tipo: 'e', valor: 5000 }, { dt: iso(-9, 15), desc: 'Compra de material de limpeza', tipo: 's', valor: 186.4 }, { dt: iso(-2, 17), desc: 'Lanche da equipe (meta batida)', tipo: 's', valor: 142 }];
     var hojeISO = iso(0);
     var RECIBOS = [
@@ -810,6 +828,14 @@
       o.bloq = { total: tot, tarefas: tar };
     });
     var V2R = { retrab: {}, parc: {} }; V2R.retrab[V2.retrab[0].id] = { valor: 180, jaNaOS: false }; V2R.parc[V2.agParc[0].id] = { valor: 350 };
+
+    // valores totais por veículo: uns completos, outros com informação faltando (de propósito)
+    V2R.fin = { os: {}, rec: REC, seq: REC.length, cfg: { folhaAuto: true, diaFolha: 5 } };
+    OS.forEach(function (o, i) {
+      if (i === 19 || o.etapa < 1) return; var v = V[i][10], f = V2R.fin.os[o.id] = { orcado: v, aprovado: v, aprovDt: (o.seg && o.seg.autorizacao) || iso(Math.min(0, -V[i][6] + 2)) };
+      var x = { 3: { pecasSeg: 1450, segIncl: 'sim', franquia: 900 }, 4: { pecasSeg: 3100, segIncl: null, franquia: 1500 }, 5: { custoPecas: 0 }, 7: { pecasVenda: 900, custoPecas: 520, outros: 380 }, 11: { custoPecas: 210 }, 12: { franquia: 1100, custoPecas: 480 }, 14: { franquia: 950, pecasSeg: 640, segIncl: 'nao' }, 15: { custoPecas: 0 }, 16: { pecasVenda: 610, custoPecas: 380 }, 17: { pecasSeg: 1320, segIncl: 'nao', franquia: 1200 }, 18: { custoPecas: 290 } }[i];
+      Object.assign(f, x || {});
+    });
 
     var op = { V2: V2, OS: OS, ESTOQUE: ESTOQUE.map(function (p) { var c = Object.assign({}, p); delete c.custo; return c; }), FUNC: FUNC.map(function (f) { var c = { id: f.id, nome: f.nome, cargo: f.cargo, situ: f.situ }; ['comps', 'principal', 'tipo', 'dispIni', 'dispFim', 'jornada', 'ausencias', 'usuario'].forEach(function (k) { if (f[k] != null) c[k] = f[k]; }); return c; }),
       MOVS: MOVS, CLIENTES: CLIENTES, AVAL: AVAL, AGENDA: AGENDA, EMPRESA: { nome: 'Impacto e Cia', cnpj: '', endereco: 'Endereço de demonstração', cidade: 'Governador Valadares - MG' } };

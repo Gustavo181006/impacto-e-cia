@@ -176,3 +176,47 @@ body.modo-tv #tv{display:grid;position:fixed;inset:0;z-index:500;background:#071
 /* pátio: tarefa aguardando resolução */
 .tcard.imp{opacity:.92;border-style:dashed}
 .tcard .imp-mot{margin:2px 0 0}
+
+/* ---------- financeiro ---------- */
+[hidden]{display:none!important}
+.fgr{font-size:14px;margin:16px 0 8px}.fgr small{color:var(--mut);font-weight:500;font-size:12.5px;margin-left:6px}
+.fper{align-items:center}.fper select,.fper .inp{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 10px;font-size:16px;min-height:42px;color:var(--ink);width:auto}
+.fper .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.fper .seg button{border:0;background:none;color:var(--ink);padding:0 16px;min-height:42px;font-weight:600;cursor:pointer}.fper .seg button.on{background:var(--pri);color:#fff}
+.fper .passo{gap:6px;flex-wrap:nowrap}.fper .passo .btn{min-height:42px;min-width:42px}
+.flista{display:flex;flex-direction:column}
+.flista>button,.fl{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:10px 4px;border-bottom:1px solid var(--line);min-height:48px}
+.flista>button:not(:disabled){cursor:pointer}.flista>button:not(:disabled):hover{background:var(--card2)}.flista>button:focus-visible{outline:2px solid var(--pri)}
+.flista>button>span:first-child,.fl>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.flista small,.fl small{display:block;color:var(--mut);font-size:12.5px;font-weight:400;margin-top:2px}
+.fv{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;text-align:right}
+.fl.col{flex-wrap:wrap}.fl.col>span:first-child{flex:1 1 220px}
+.ftot{display:flex;justify-content:space-between;padding:12px 4px 2px;font-size:16px}
+.fpend{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.fpend button{all:unset;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:var(--warn2);cursor:pointer;font-size:14px;min-height:44px}.fpend button b{color:var(--pri);white-space:nowrap}.fpend button:focus-visible{outline:2px solid var(--pri)}
+.fvc .vcol{border:0;background:none;padding:0;cursor:pointer;min-width:0;font-family:inherit}.fvc .vb i{width:clamp(3px,calc(60%/3),16px)}.fvc .vb{gap:2px}
+.fvc[style*="--n:24"] .vcol b,.fvc[style*="--n:12"] .vcol b{font-size:10.5px}
+i.nd{background:none!important;border:1.5px dashed var(--mut)!important;border-bottom:0!important}.lg i.nd{border-bottom:1.5px dashed var(--mut)!important}
+.ftab{margin-top:10px}.ftab summary,details.mais>summary{cursor:pointer;font-weight:600;color:var(--pri);padding:8px 0}
+details.mais{margin-top:10px}
+.fcat{display:flex;flex-direction:column;gap:2px}
+.fcat button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto 44px;gap:10px;align-items:center;padding:8px 4px;cursor:pointer;min-height:40px;font-size:14px}.fcat button:hover{background:var(--card2)}.fcat button:focus-visible{outline:2px solid var(--pri)}
+.fcat .bar{height:10px;border-radius:6px;background:var(--card2);overflow:hidden}.fcat .bar i{display:block;height:100%;background:var(--pri);border-radius:6px}.fcat small{color:var(--mut);text-align:right}
+.dica{font-weight:400;color:var(--mut);font-size:12.5px;line-height:1.4}.dica a{display:inline-block;padding:4px 0}
+.orcres{margin-top:14px;background:var(--card)}
+.anx{justify-content:space-between;padding:4px 0}
+.f.chk input,label.chk input{width:20px;height:20px;min-height:0;flex:none}
+@media(max-width:640px){
+ .tw.cel{border:0;background:none;overflow:visible}.tw.cel table{min-width:0;display:block}.tw.cel thead{display:none}.tw.cel tbody{display:block}
+ .tw.cel tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:11px;padding:8px 12px;margin-bottom:8px}
+ .tw.cel td{display:flex;justify-content:space-between;gap:12px;border:0;padding:4px 0;text-align:right;white-space:normal}
+ .tw.cel td::before{content:attr(data-l);color:var(--mut);font-size:12.5px;text-align:left;flex:none}
+ .tw.cel td:first-child{display:block;text-align:left}.tw.cel td:first-child::before{display:none}
+ .tw.cel td:not([data-l]):empty{display:none}.tw.cel td.empty{display:block;text-align:center}.tw.cel td .btn{width:auto}
+ .fper{gap:8px}.fper .passo{width:100%}.fper .passo select,.fper .passo .inp{flex:1;min-width:0}
+ .fcat button{grid-template-columns:minmax(0,1fr) auto 44px}.fcat .bar{grid-column:1/-1;grid-row:2}
+ .fl{flex-wrap:wrap}
+}
+.tabs button{flex:none}.tw.cel a,.dica a,.card p a{color:var(--pri)}
+@media(max-width:560px){.sum3 b{font-size:16px}.sum3 div{padding:8px;min-width:0}.tw.cel{min-width:0}.g2>.card .tw.cel table{min-width:0}}
+.g2>.card .tw.cel table{min-width:0}

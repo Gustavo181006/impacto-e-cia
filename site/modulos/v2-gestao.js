@@ -231,7 +231,7 @@ window.salvarAgParc = function (id) {
   Object.assign(g, { func: +val('ap_f'), data: val('ap_d'), horas: h, os: val('ap_os') ? +val('ap_os') : null, servico: val('ap_s'), situ: val('ap_si') }); N.hist(g, id ? 'Alterado' : 'Agendado');
   if (!id) V2.agParc.push(g);
   V2R.parc = V2R.parc || {}; var vv = parseFloat(val('ap_v').replace(/\./g, '').replace(',', '.')) || 0, reg = V2R.parc[g.id] || {}; reg.valor = vv;
-  if ($('ap_fin') && $('ap_fin').checked && vv > 0) { var f = { id: finSeq++, t: 'p', desc: (g.servico || 'Serviço de parceiro') + (g.os ? ' (OS ' + g.os + ')' : ''), parte: N.nomeFunc(g.func), cat: 'Parceiros', os: g.os, valor: vv, venc: parseD(g.data), pag: null, forma: 'Pix' }; FIN.push(f); reg.fin = f.id; if (g.os) getOS(g.os).custos.push({ desc: f.desc, valor: vv }); }
+  if ($('ap_fin') && $('ap_fin').checked && vv > 0) { var f = { id: finSeq++, t: 'p', desc: (g.servico || 'Serviço de parceiro') + (g.os ? ' (OS ' + g.os + ')' : ''), parte: N.nomeFunc(g.func), cat: 'Parceiros', os: g.os, valor: vv, venc: parseD(g.data), pag: null, forma: 'PIX' }; if (g.os) { N.fin.somarCusto(getOS(g.os), 'outros', vv); f.somou = vv; } FIN.push(f); reg.fin = f.id; }
   V2R.parc[g.id] = reg; if (g.os) getOS(g.os).hist.push({ dt: new Date(), quem: quem(), txt: 'Parceiro ' + N.nomeFunc(g.func) + ': ' + g.situ + ' para ' + fd(parseD(g.data)) });
   closeDlg(); refresh(); toast('Agendamento salvo');
 };
@@ -352,11 +352,11 @@ N.registrarPagina('indicadores', 'Indicadores', 1, function () {
     ind('Seguradora: faturamento → recebimento', tRec.length ? media(tRec).toFixed(0) + ' dias' : null, tRec.length, 'Média de dias corridos entre faturar e receber.', 'Seguradoras', rec) +
     ind('Cabine: real ÷ previsto', cabs.length ? Math.round(media(cabs.map(function (r) { return duracaoReal(r) / ((dt(r.fim) - dt(r.ini)) / 36e5); })) * 100) + '%' : null, cabs.length, 'Duração real ÷ duração reservada das pinturas com início e fim reais registrados.', 'Cabine de pintura', cabs.map(function (r) { return getOS(r.os); }).filter(Boolean)) + '</div>';
   // financeiro (só escritório)
-  var fat = entregues.filter(function (o) { return o.cobrado > 0; }), semCusto = fat.filter(function (o) { return !custoTotal(o); });
+  var F = N.fin, fat = entregues.filter(function (o) { return F.receita(o) != null; }), semCusto = entregues.filter(function (o) { return !F.completo(o); });
   var rtc = 0; Object.keys(V2R.retrab || {}).forEach(function (k) { var r = V2.retrab.find(function (x) { return String(x.id) === k; }); if (r && noPeriodo(r.dt, ini, fim) && !V2R.retrab[k].jaNaOS) rtc += +V2R.retrab[k].valor || 0; });
   h += '<h2 class="sec">Financeiro</h2><div class="ind-grid">' +
-    ind('Faturado (entregues)', brl(fat.reduce(function (t, o) { return t + o.cobrado; }, 0)), fat.length, 'Soma do valor cobrado das OS entregues no período.', 'Ficha da OS (valores)', fat) +
-    ind('Lucro dos entregues', semCusto.length ? null : brl(fat.reduce(function (t, o) { return t + lucro(o); }, 0)), semCusto.length ? 0 : fat.length, semCusto.length ? '<b>Não calculado:</b> ' + plural(semCusto.length, 'OS entregue está', 'OS entregues estão') + ' sem nenhum custo lançado. Lance os custos para o lucro aparecer.' : 'Cobrado − (peças + mão de obra + outros custos) das OS entregues. Cada custo é contado uma vez.', 'Ficha da OS (custos)', semCusto.length ? semCusto : fat) +
+    ind('Faturado (entregues)', brl(sum(fat, F.receita)), fat.length, 'Receita da oficina nas OS entregues no período, sem as peças fornecidas pela seguradora.', 'Ficha da OS (valores)', fat) +
+    ind('Lucro dos entregues', semCusto.length ? null : brl(sum(fat, F.lucro)), semCusto.length ? 0 : fat.length, semCusto.length ? '<b>Não calculado:</b> ' + plural(semCusto.length, 'OS entregue está', 'OS entregues estão') + ' com valores faltando. Complete em Financeiro → Pendências.' : 'Receita − (peças compradas + outros custos diretos) das OS entregues. Cada custo é contado uma vez.', 'Ficha da OS (custos)', semCusto.length ? semCusto : fat) +
     ind('Custo de retrabalho', rtc ? brl(rtc) : brl(0), rts.length, 'Material informado nos retrabalhos do período, exceto os marcados como “já lançado na OS ou no financeiro”.', 'Qualidade → retrabalhos (escritório)') + '</div>';
   return h;
 });

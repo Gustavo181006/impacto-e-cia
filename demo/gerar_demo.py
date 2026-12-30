@@ -24,7 +24,7 @@ TROCAS = [
     ('"../icones/', '"../../icones/', 2),
     ('"../shared/', '"../../shared/', 2),
     ("'../vendor/pdfjs/", "'../../vendor/pdfjs/", 2),
-    ('"../modulos/', '"../../modulos/', 6),
+    ('"../modulos/', '"../../modulos/', 7),
     ("location.href='../instalacao/'", "location.href='./'", 1),
     ("CH_SESSAO='impacto-e-cia-sessao',CH_ABA='ic-aba',CH_PERM='ic-permanecer',CH_AVISO='ic-aviso',CH_TENT='ic-tentativas'",
      "CH_SESSAO='icdemo-sessao',CH_ABA='icdemo-aba',CH_PERM='icdemo-permanecer',CH_AVISO='icdemo-aviso',CH_TENT='icdemo-tentativas'", 1),

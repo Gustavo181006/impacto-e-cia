@@ -100,6 +100,24 @@ with sync_playwright() as pw:
     r = pat.evaluate(f"rpc('iniciar_tarefa',{{p_tarefa:{ids[2]}}}).then(function(){{return rpc('concluir_tarefa',{{p_tarefa:{ids[2]},p_fotos:['{cam}']}})}}).then(function(){{return 'ok'}},function(e){{return e.message}})"); checar(r == 'ok', 'conclusão com foto', r)
     checar(adm.evaluate(f"sb.storage.from('fotos-os').createSignedUrl('{cam}',60).then(function(r){{return r.error?r.error.message:fetch(r.data.signedUrl).then(function(x){{return x.status}})}})") == 200, 'escritório abre a foto por link temporário')
 
+    print('== 3b. Financeiro ==')
+    ANX = "(function(b){return sb.storage.from('%s').upload('%s',new Blob(['%%PDF-1.4 ficticio'],{type:'%s'}),{contentType:'%s'}).then(function(r){return r.error?'erro: '+r.error.message:'ok'})})()"
+    anx = lambda p, cam='despesa/t1/boleto.pdf', tp='application/pdf', b='financeiro': p.evaluate((ANX % (b, cam, tp, tp)).replace('%%', '%'))
+    adm.evaluate("(function(){dlgDespesa();$('ds_c').value='Boletos';$('ds_v').value='123,45';$('ds_d').value='Conta ficticia';salvarDespesa(0);return garantirSalvo()})()"); fid = J(adm, "FIN[FIN.length-1].id")
+    adm.evaluate(f"(function(){{dlgDespesa({fid});var t=new DataTransfer();t.items.add(new File(['%PDF-1.4 x'],'antes.pdf',{{type:'application/pdf'}}));$('ds_a').files=t.files;salvarDespesa({fid})}})()"); adm.wait_for_timeout(1500)
+    checar('ainda não foram ativados' in adm.inner_text('#toast') and not J(adm, f"FIN.find(function(f){{return f.id==={fid}}}).anexos||null"), 'sem a migração: a despesa é salva e o aviso é claro', adm.inner_text('#toast'))
+    MIG = os.path.join(RAIZ, 'supabase', 'pendentes', '20261230090000_anexos_financeiro'); mig = lambda x: sql(open(MIG + x, encoding='utf-8').read()); t0 = time.time(); mig('.sql'); print(f'      aplicada em {time.time() - t0:.2f} s')
+    checar(anx(pat) != 'ok' and anx(adm, 'outra/x.pdf') != 'ok' and anx(adm, 'despesa/t1/x.html', 'text/html') != 'ok', 'pátio, pasta errada e tipo não permitido são recusados pelo banco')
+    adm.evaluate(f"(function(){{dlgDespesa({fid});var t=new DataTransfer();t.items.add(new File(['%PDF-1.4 x'],'boleto março.pdf',{{type:'application/pdf'}}));$('ds_a').files=t.files;salvarDespesa({fid})}})()")
+    AX = f"(FIN.find(function(f){{return f.id==={fid}}}).anexos||[])"; checar(ate(adm, AX + '.length===1') is not None, 'administrador anexa o boleto pela tela', adm.inner_text('#toast')); cam_f = J(adm, AX + '[0].p'); adm.evaluate('(persistir(),garantirSalvo())')
+    abre = f"sb.storage.from('financeiro').createSignedUrl('{cam_f}',60).then(function(r){{return r.error?0:fetch(r.data.signedUrl).then(function(x){{return x.status}})}})"
+    checar(adm.evaluate(abre) == 200 and pat.evaluate(abre) == 0, 'só o administrador abre o anexo')
+    pat.evaluate(f"sb.storage.from('financeiro').remove(['{cam_f}'])"); checar(adm.evaluate(abre) == 200, 'pátio não remove o anexo')
+    checar(anx(adm) == 'ok' and adm.evaluate("sb.storage.from('financeiro').remove(['despesa/t1/boleto.pdf']).then(function(r){return !r.error&&r.data.length===1})"), 'administrador remove um anexo')
+    mig('_reverter.sql'); checar(adm.evaluate(abre) == 0 and sql("select count(*) from storage.objects where bucket_id='financeiro'") == '1', 'reversão tira o acesso e mantém os arquivos'); mig('.sql'); mig('.sql'); checar(adm.evaluate(abre) == 200, 'reaplicar (duas vezes) devolve o acesso')
+    FI = "select md5((valor->'V2R'->'fin')::text)||jsonb_array_length(valor->'FIN') from public.sistema_doc where chave='restrito'"; antes = sql(FI); vf = pagina(ca, 'antiga e financeiro'); vf.goto(LOCAL + '/sistema/antiga.html'); vf.wait_for_selector('#nav a', timeout=20000); vf.wait_for_timeout(800)
+    vf.evaluate(f"(function(){{getOS({os_}).obs='antiga com o financeiro novo';persistir();return garantirSalvo()}})()"); checar(sql(FI) == antes, 'página antiga ainda aberta salva sem apagar os valores novos'); vf.close(); adm.evaluate("carregar().then(render)"); adm.wait_for_timeout(500)
+
     print('== 4. Televisão ==')
     if FASE1:
         op_ = adm.evaluate("(function(){V2.cfg.modulos=Object.assign({},V2.cfg.modulos,{tv:false});render();return MENU.some(function(m){return m[0]==='tv'})&&V2N.paginaAtiva('tv')})()"); checar(not op_, 'página da televisão fica desligada')

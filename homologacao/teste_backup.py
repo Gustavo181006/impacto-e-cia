@@ -22,11 +22,12 @@ def http(metodo, cam, corpo=None, chave=CHAVE, **cab):
     except urllib.error.HTTPError as e: return e.code, e.read()
 def tabelas(): return sql("select n.nspname || '.' || c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public','privado') order by 1").split() + ['auth.users', 'auth.identities']
 def digital(): return {t: sql(f"select count(*) || ' ' || coalesce(md5(string_agg(to_jsonb(x)::text, '|' order by to_jsonb(x)::text)), '-') from {t} x") for t in tabelas()}
-def fotos(): return sorted(sql("select name from storage.objects where bucket_id = 'fotos-os'").split('\n')) if sql("select count(*) from storage.objects where bucket_id = 'fotos-os'") != '0' else []
-def baixar(n): return http('GET', '/storage/v1/object/fotos-os/' + urllib.request.quote(n), chave=SECRETA)[1]
+def fotos(): return sorted(x for x in sql("select case bucket_id when 'fotos-os' then name else '@financeiro/' || name end from storage.objects where bucket_id in ('fotos-os','financeiro')").split('\n') if x)  # fotos das OS e anexos do financeiro
+def baixar(n): return http('GET', '/storage/v1/object/' + urllib.request.quote(n.replace('@financeiro/', 'financeiro/') if n[0] == '@' else 'fotos-os/' + n), chave=SECRETA)[1]
 def apagar_fotos():
     if fotos():
-        r = http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': fotos()}, chave=SECRETA)
+        r = http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': [x for x in fotos() if x[0] != '@']}, chave=SECRETA); anx = [x[12:] for x in fotos() if x[0] == '@']
+        if anx: r = http('DELETE', '/storage/v1/object/financeiro', {'prefixes': anx}, chave=SECRETA)
         if r[0] >= 300 or fotos(): raise RuntimeError(f'não apagou as fotos: {r}')
 def esvaziar():
     apagar_fotos()
@@ -39,7 +40,7 @@ if '--antes' in sys.argv:  # cópia do banco ainda sem as migrações novas, par
     c, s, t = bkp('fazer', os.path.join(TMP, 'antes.icb')); checar(c == 0, 'cópia do banco na estrutura atual da produção', s); print(s); sys.exit(1 if FALHAS else 0)
 A = os.path.join(TMP, 'depois.icb'); 
 for i in range(12): enviar(f'{1000 + i}/{i}/foto {i}.png', secrets.token_bytes(700_000))  # tamanho parecido com o de uma foto real (limite: 1 MB)
-antes, fs_ = digital(), fotos(); bytes_ = {n: baixar(n) for n in fs_}; est = sql(open(os.path.join(RAIZ, 'homologacao', 'estrutura.sql'), encoding='utf-8').read())
+antes, fs_ = digital(), fotos(); checar(any(x[0] == '@' for x in fs_), 'há anexo do financeiro para copiar'); bytes_ = {n: baixar(n) for n in fs_}; est = sql(open(os.path.join(RAIZ, 'homologacao', 'estrutura.sql'), encoding='utf-8').read())
 c, s, t = bkp('fazer', A); checar(c == 0 and len(fs_) > 0, f'faz a cópia de {len(antes)} tabelas e {len(fs_)} foto(s) em {t:.1f} s', s); print(s)
 checar(digital() == antes, 'fazer a cópia não muda nada no banco')
 bruto = open(A, 'rb').read(); checar(b'Fict' not in bruto and b'operacional' not in bruto and FRASE.encode() not in bruto, 'arquivo ilegível sem a frase')
@@ -61,7 +62,7 @@ adm, pat = entra('chefe.ficticio'), entra('lanterneiro.ficticio'); checar(adm an
 st, b = http('POST', '/rest/v1/rpc/criar_tarefa', {'p_os': json.loads(sql("select json_agg(id) from (select id from public.os_patio limit 1) x"))[0], 'p_descricao': 'Depois da restauração', 'p_funcao': int(sql('select min(id) from public.funcoes'))}, Authorization='Bearer ' + (adm or '')); checar(st == 200, 'o sistema grava normalmente depois (numeração continua)', b)
 
 if len(fs_) > 3:
-    http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': fs_[:3]}, chave=SECRETA); falta = len(fs_) - len(fotos()); c, s, _ = bkp('restaurar-fotos', A)
+    http('DELETE', '/storage/v1/object/fotos-os', {'prefixes': [x for x in fs_ if x[0] != '@'][:3]}, chave=SECRETA); falta = len(fs_) - len(fotos()); c, s, _ = bkp('restaurar-fotos', A)
     checar(c == 0 and falta == 3 and '3 enviadas' in s and fotos() == fs_, 'envio de fotos interrompido: continua só com as que faltam', s[-300:])
 if os.path.exists(os.path.join(TMP, 'antes.icb')):
     print('== Cópia feita ANTES da atualização, restaurada DEPOIS dela =='); esvaziar(); c, s, t = bkp('restaurar', os.path.join(TMP, 'antes.icb')); checar(c == 0, f'restaura em {t:.1f} s', s)
