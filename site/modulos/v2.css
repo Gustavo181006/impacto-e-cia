@@ -228,3 +228,6 @@ details.mais{margin-top:10px}
 /* previsão: borda tracejada, para não parecer dinheiro em conta */
 .kpi.prev{border-style:dashed;background:transparent;box-shadow:none}.kpis.k3{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:600px){.kpis.k3{grid-template-columns:minmax(0,1fr)!important}}
+.duas{display:inline-flex;flex-direction:column;gap:4px;align-items:flex-start}
+@media(min-width:601px){td .duas+*,td:has(>a){min-width:170px}}
+@media(max-width:600px){.duas{align-items:flex-end}}
