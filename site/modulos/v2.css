@@ -222,3 +222,6 @@ details.mais{margin-top:10px}
 .g2>.card .tw.cel table{min-width:0}
 .tw.cel td,.tw.cel td b,.kpi .kl,.calc span,.al span{overflow-wrap:anywhere}
 @media(max-width:340px){.fper .seg button{padding:0 12px}.fper .passo{flex-wrap:wrap}}
+/* celular com letra mais larga: nada empurra a tela para o lado */
+.grid>*{min-width:0}.act>span,.act>time{flex:none}.act>span+span{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+@media(max-width:600px){.fl .btn,.tw.cel .btn{white-space:normal;max-width:100%}}

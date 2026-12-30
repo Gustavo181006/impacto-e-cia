@@ -244,6 +244,12 @@ with sync_playwright() as pw:
         for t in ('contas', 'folha', 'rec'): X(f"nav('despesas');despAba('{t}')"); largo(t); pg.screenshot(path=f'{OUT}/desp_{t}_{w}.png')
         X('dlgDespesa()'); largo('despesa'); pg.screenshot(path=f'{OUT}/desp_form_{w}.png'); X('dlgOrc(1005)'); largo('orc'); pg.screenshot(path=f'{OUT}/orc_form_{w}.png'); X('closeDlg();openOS(1005)'); largo('ficha'); X("document.getElementById('fichaFin').scrollIntoView()"); pg.screenshot(path=f'{OUT}/orc_ficha_{w}.png'); X('closeModal()')
         checar(not ruins, f'{w}px: nada passa da largura da tela', ruins)
+    X("var c=document.createElement('style');c.id='larga';c.textContent='*{font-family:Verdana,\"DejaVu Sans\"!important}';document.head.append(c)"); ruins = []
+    for w in (390, 360, 320):
+        pg.set_viewport_size({'width': w, 'height': 740}); X("nav('dashboard')"); largo(f'painel {w}')
+        for t in ('resumo', 'veic', 'rec', 'fluxo', 'lucro', 'pend'): X(f"finTab='{t}';nav('fin')"); largo(f'{t} {w}')
+        for t in ('contas', 'folha', 'rec'): X(f"nav('despesas');despAba('{t}')"); largo(f'{t} {w}')
+    X("$('larga').remove()"); pg.set_viewport_size({'width': 1366, 'height': 800}); checar(not ruins, 'com letra mais larga (outros celulares), de 390 a 320px, nada passa da tela', ruins)
     X("nav('fin')"); checar('Desenvolvido por Gustavo Ferreira' in pg.inner_text('body'), 'rodapé presente')
 
     print('== Pátio ==')
