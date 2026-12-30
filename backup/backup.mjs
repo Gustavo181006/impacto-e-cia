@@ -15,7 +15,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
-const MAGICO = Buffer.from('ICBKP1\n'), BALDE = 'fotos-os', CAB = MAGICO.length + 28;
+const MAGICO = Buffer.from('ICBKP1\n'), BALDE = 'fotos-os', ANEXOS = '@financeiro/', CAB = MAGICO.length + 28;
 const SCRYPT = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 2 ** 20 };
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 // do login, só o necessário para recriar as contas com as mesmas senhas (sessões abertas não são copiadas)
@@ -52,10 +52,16 @@ async function conectar(somenteLeitura) {
     ssl = { ca: fs.readFileSync(ca, 'utf8'), rejectUnauthorized: true };
   }
   const password = await perguntar('Senha do banco', 'BKP_SENHA_BANCO');
-  for (const [host, user] of tentativas) {
+  let repeticoes = 0;
+  for (let i = 0; i < tentativas.length; i++) {
+    const [host, user] = tentativas[i], intermediario = host.endsWith('.pooler.supabase.com');
     const c = new pg.Client({ host, user, port: Number(process.env.BKP_PORTA || 5432), database: 'postgres', password, ssl, statement_timeout: 300000, connectionTimeoutMillis: 15000, application_name: 'impacto-backup' });
     try { await c.connect(); } catch (e) {
-      if (e.code === '28P01') morrer('senha do banco incorreta. Nada foi feito.');
+      if (e.code === '28P01' && intermediario && repeticoes < 2) { // logo após trocar a senha, o intermediário pode ainda conferir pela antiga
+        repeticoes++; i--; console.log(`O intermediário do Supabase recusou a senha. Pode ser a senha antiga guardada nele; tento de novo em 20 segundos (${repeticoes} de 2)...`);
+        await new Promise((ok) => setTimeout(ok, 20000)); continue;
+      }
+      if (e.code === '28P01') morrer(intermediario ? 'o intermediário do Supabase recusou a senha 3 vezes. Ou ela não é a atual, ou ele ainda guarda a antiga. Nada foi feito.' : 'o banco recusou a senha (conexão direta, sem intermediário). Nada foi feito.');
       if (host !== tentativas.at(-1)[0] && (/timeout|not found/i.test(e.message) || ['ENETUNREACH', 'EHOSTUNREACH', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNREFUSED'].includes(e.code))) continue;
       throw e;
     }
@@ -73,7 +79,8 @@ async function acessoFotos(projeto, local) {
   const url = process.env.BKP_URL || (local ? morrer('defina BKP_URL.') : `https://${projeto}.supabase.co`);
   const chave = await perguntar('Chave secreta do projeto (API Keys → sb_secret_…), para as fotos', 'BKP_CHAVE_SECRETA');
   const cab = { apikey: chave }; if (chave.startsWith('eyJ')) cab.Authorization = 'Bearer ' + chave;
-  return (metodo, nome, corpo, tipo) => fetch(`${url}/storage/v1/object/${BALDE}/${nome.split('/').map(encodeURIComponent).join('/')}`,
+  // anexos do financeiro entram no mesmo arquivo com o prefixo @financeiro/
+  return (metodo, nome, corpo, tipo) => fetch(`${url}/storage/v1/object/${nome.startsWith(ANEXOS) ? '' : BALDE + '/'}${nome.replace(ANEXOS, 'financeiro/').split('/').map(encodeURIComponent).join('/')}`,
     { method: metodo, headers: tipo ? { ...cab, 'Content-Type': tipo } : cab, body: corpo });
 }
 
@@ -126,7 +133,7 @@ const resumo = (m) => { console.log(`Backup de ${m.criado} · projeto ${m.projet
 async function fazer(arquivo) {
   const frase = await fraseNova(), { c, local, projeto } = await conectar(true);
   const lista = (await c.query(`select n.nspname || '.' || k.relname t from pg_class k join pg_namespace n on n.oid = k.relnamespace where k.relkind = 'r' and n.nspname in ('public', 'privado') order by 1`)).rows.map((r) => r.t);
-  const fotos = (await c.query('select name, metadata->>\'mimetype\' tipo, (metadata->>\'size\')::bigint tam from storage.objects where bucket_id = $1 order by name', [BALDE])).rows;
+  const fotos = (await c.query('select case when bucket_id = $1 then name else $2 || name end as name, metadata->>\'mimetype\' tipo, (metadata->>\'size\')::bigint tam from storage.objects where bucket_id in ($1, \'financeiro\') order by 1', [BALDE, ANEXOS])).rows;
   const prog = programa(), man = { formato: 1, versao: prog.v, programa: [], criado: new Date().toISOString(), projeto, postgres: (await c.query('show server_version')).rows[0].server_version, tabelas: [], fotos: [] };
   async function* tudo() {
     for (const t of [...LOGIN, ...lista]) { // cada linha vira um JSON gerado pelo próprio banco: nenhum número ou data passa pelo JavaScript
