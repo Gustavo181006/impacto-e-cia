@@ -229,6 +229,7 @@ with sync_playwright() as pw:
     pg.evaluate('clearTimeout(tSalvar);DEMO.restaurar()'); pg.wait_for_timeout(300); pg.goto(BASE); pg.wait_for_selector('#nav a,#lg_u')
     if pg.query_selector('#lg_u'): entrar('demo.admin')
     pg.wait_for_timeout(300); X('clearTimeout(tSalvar);persistir=function(){}'); checar(J('OS.length') > 10, 'dados da demonstração de volta para conferir as telas', J('OS.length'))
+    X("nav('fin');finTab='resumo';render()"); checar(J("(function(){var R=V2N.fin.apurar();return Math.abs((R.vEntr-R.vSai)-(R.vReceb-R.vPagos))>1&&document.querySelector('#view').innerText.indexOf('lançados direto no caixa')>0})()"), 'resultado de caixa explica os movimentos que não são recebimentos nem pagamentos')
     print('== Telas ==')
     X("var c=document.createElement('style');c.textContent='.toast{display:none!important}*{animation:none!important;transition:none!important}';document.head.append(c)")
     for w, h in ((1366, 800), (390, 844), (360, 740)):

@@ -180,12 +180,13 @@ function fonte(k) {
     case 'entr': return { t: 'Entradas · ' + r, e: 'Todo dinheiro que entrou no período.', l: R.receb.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo === 'e'; }).map(linhaC)) };
     case 'sai': return { t: 'Saídas · ' + r, e: 'Todo dinheiro que saiu no período.', l: R.pagos.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo !== 'e'; }).map(linhaC)) };
     case 'vence': return { t: 'Ainda vence · ' + r, e: 'Contas com vencimento no período que não foram pagas.', l: aPagar().l.filter(function (f) { return dentro(f.venc, R.I); }).map(linhaF) };
-    case 'saldo': return { t: 'Resultado de caixa · ' + r, e: 'Entradas menos saídas de dinheiro no período.', l: R.receb.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo === 'e'; }).map(linhaC), neg(R.pagos.map(linhaF)), neg(R.caixa.filter(function (c) { return c.tipo !== 'e'; }).map(linhaC))) };
+    case 'saldo': return { t: 'Resultado de caixa · ' + r, e: 'Entradas menos saídas de dinheiro no período.' + (R.caixa.length ? ' Os movimentos lançados direto no caixa, na versão anterior, entram aqui, mas não no lucro: o sistema não sabe se eram despesa, aporte ou retirada.' : ''), l: R.receb.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo === 'e'; }).map(linhaC), neg(R.pagos.map(linhaF)), neg(R.caixa.filter(function (c) { return c.tipo !== 'e'; }).map(linhaC))) };
     case 'areceber': var A = aReceber(); return { t: 'Contas a receber hoje', e: 'Saldo dos veículos já entregues, parcelas previstas e receitas avulsas em aberto.', l: A.l.map(function (x) { return x.o ? linhaOS(x.o, x.v, x.prev ? 'parcela prevista, veículo na oficina' : 'entregue em ' + fd(x.o.entregue && new Date(x.o.entregue))) : linhaF(x.f); }).concat(A.sem.map(function (o) { var x = linhaOS(o, 0, 'entregue'); x.sem = 1; return x; })) };
     case 'apagar': return { t: 'Contas a pagar hoje', e: 'Tudo que ainda não foi pago, de qualquer mês.', l: aPagar().l.slice().sort(function (a, b) { return a.venc - b.venc; }).map(linhaF) };
     case 'pend': return { t: 'O que falta para apurar · ' + r, e: 'Complete estas informações para o lucro ser calculado. Nada é preenchido automaticamente.', l: [], pend: R.pend };
   }
 }
+function subSaldo(R) { var x = c2(R.vEntr - R.vReceb - (R.vSai - R.vPagos)); return R.caixa.length ? 'recebidos − pagos ' + (x < 0 ? '− ' : '+ ') + brl(Math.abs(x)) + ' lançados direto no caixa' : 'entradas − saídas'; }
 window.finFonte = function (k) {
   var F = fonte(k); if (!F) return;
   var tot = sum(F.l, function (x) { return x.v; });
@@ -233,7 +234,7 @@ window.finPainel = function () {
     fk('Lucro líquido estimado', R.ok ? brl(R.liq) : 'A apurar', R.ok ? (R.liq >= 0 ? 'ok' : 'bad') : 'warn', R.ok ? 'lucro bruto − despesas' : so(R.liq), 'liq') +
     fk('Margem de lucro', R.margem == null ? '—' : pct(R.margem), R.margem == null ? 'warn' : R.margem >= 0 ? 'ok' : 'bad', R.ok ? (R.margem == null ? 'sem faturamento no período' : 'líquido ÷ faturamento') : 'depende das pendências', 'liq') + '</div>';
   h += '<h3 class="fgr">Caixa <small>conta na data do pagamento</small></h3><div class="kpis">' + fk('Valores recebidos', brl(R.vReceb), 'ok', plural(R.receb.length, 'recebimento', 'recebimentos'), 'receb') + fk('Valores pagos', brl(R.vPagos), 'mut', plural(R.pagos.length, 'pagamento', 'pagamentos'), 'pagos') +
-    fk('Resultado de caixa', brl(R.vEntr - R.vSai), R.vEntr >= R.vSai ? 'ok' : 'bad', 'entradas − saídas', 'saldo') + '</div>';
+    fk('Resultado de caixa', brl(R.vEntr - R.vSai), R.vEntr >= R.vSai ? 'ok' : 'bad', subSaldo(R), 'saldo') + '</div>';
   h += '<h3 class="fgr">Orçamentos e contas em aberto</h3><div class="kpis">' + fk('Orçamentos enviados', brl(sum(R.env, orcado)), '', plural(R.env.length, 'orçamento', 'orçamentos') + ' no período', 'env') + fk('Orçamentos aprovados', brl(sum(R.apr, aprovado)), '', plural(R.apr.length, 'aprovado', 'aprovados') + ' no período', 'apr') +
     fk('Contas a receber', brl(A.v), '', 'hoje' + (A.sem.length ? ' · ' + A.sem.length + ' sem valor' : ''), 'areceber') + fk('Contas a pagar', brl(P.v), P.venc.length ? 'bad' : 'warn', P.venc.length ? plural(P.venc.length, 'vencida', 'vencidas') : 'nenhuma vencida', 'apagar') + '</div>';
   var ms = mesesGrafico(), rs = ms.map(function (m) { return apurar({ t: 'mes', m: m }); });
@@ -279,7 +280,7 @@ PG.fin = function () {
   if (finTab === 'fluxo') {
     var R = apurar(), mv = movs(), saldo = SALDO_INI; mv.forEach(function (m) { if (m.dt < R.I.ini) saldo += m.v; });
     var ini = c2(saldo), ls = mv.filter(function (m) { return dentro(m.dt, R.I); }), ap = FIN.filter(function (f) { return !f.pag && dentro(f.venc, R.I); });
-    h += filtroPer() + '<div class="kpis">' + fk('Entradas', brl(R.vEntr), 'ok', R.I.rot, 'entr') + fk('Saídas', brl(R.vSai), 'mut', R.I.rot, 'sai') + fk('Resultado de caixa', brl(R.vEntr - R.vSai), R.vEntr >= R.vSai ? 'ok' : 'bad', 'entradas − saídas', 'saldo') + fk('Ainda vence no período', brl(sum(ap, function (f) { return f.t === 'p' ? f.valor : 0; })), 'warn', 'a pagar, sem baixa', 'vence') + '</div>';
+    h += filtroPer() + '<div class="kpis">' + fk('Entradas', brl(R.vEntr), 'ok', R.I.rot, 'entr') + fk('Saídas', brl(R.vSai), 'mut', R.I.rot, 'sai') + fk('Resultado de caixa', brl(R.vEntr - R.vSai), R.vEntr >= R.vSai ? 'ok' : 'bad', subSaldo(R), 'saldo') + fk('Ainda vence no período', brl(sum(ap, function (f) { return f.t === 'p' ? f.valor : 0; })), 'warn', 'a pagar, sem baixa', 'vence') + '</div>';
     return h + '<div class="card"><h2>Extrato <small class="sm mu">soma dos registros anteriores: ' + brl(ini) + '</small></h2><div class="tw cel"><table><thead><tr><th>Data</th><th>Histórico</th><th class="n">Entrada</th><th class="n">Saída</th><th class="n">Acumulado</th></tr></thead><tbody>' + (ls.length ? ls.map(function (m) { saldo += m.v; return '<tr><td class="nw" data-l="Data">' + fd(m.dt) + '</td><td data-l="Histórico">' + esc(m.desc) + '</td><td class="n" data-l="Entrada" style="color:var(--ok)">' + (m.v > 0 ? brl(m.v) : '') + '</td><td class="n" data-l="Saída" style="color:var(--bad)">' + (m.v < 0 ? brl(-m.v) : '') + '</td><td class="n" data-l="Acumulado"><b>' + brl(saldo) + '</b></td></tr>'; }).join('') : '<tr><td colspan="5" class="empty">Nenhum movimento neste período.</td></tr>') + '</tbody></table></div>' + N.nota('O acumulado soma só o que foi registrado no sistema; não é o saldo do banco.') + '</div>';
   }
   if (finTab === 'lucro') {
