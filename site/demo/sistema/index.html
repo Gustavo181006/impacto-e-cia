@@ -126,6 +126,7 @@ tfoot td{font-weight:700;background:var(--card2)}
 .tabs button.on{color:var(--pri);border-bottom-color:var(--pri)}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:end}
 .f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:var(--mut)}
+.perm{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding:4px 0;cursor:pointer;font-size:15px;font-weight:600}.perm input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--pri)}.perm small{display:block;font-weight:400;font-size:13px;color:var(--mut)}
 .f input,.f select,.f textarea,.inp{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:9px 11px;font-size:16px;font-weight:400;color:var(--ink);min-height:42px;width:100%}
 .f textarea{min-height:84px;resize:vertical}
 .fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.fg .full{grid-column:1/-1}
@@ -1274,13 +1275,59 @@ function chamarServidor(corpo){
   if(!r.error)return r.data;
   var ctx=r.error.context;
   if(ctx&&typeof ctx.json==='function')return ctx.json().then(function(j){var e=new Error((j&&j.erro)||'Não foi possível concluir.');e.status=ctx.status;throw e},function(){throw new Error('Não foi possível falar com o servidor.')});
-  throw new Error('Não foi possível falar com o servidor. Verifique a internet.');
+  throw new Error(navigator.onLine===false?'Este aparelho está sem internet. Conecte e tente de novo.':'O servidor do sistema não respondeu. Tente de novo em alguns minutos; se continuar, avise o administrador.');
  });
 }
 
 /* ================= Login, dados no Supabase e sincronização ================= */
-var sb=null;
-try{sb=window.supabase.createClient(window.CONFIG.url,window.CONFIG.chave,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'icdemo-sessao-supabase'}})}catch(e){sb=null}
+/* Sessão: "Permanecer conectado" marcado guarda os tokens no localStorage (continua depois de fechar ou reiniciar);
+   desmarcado, no sessionStorage (acaba ao fechar a aba ou o aplicativo). A senha nunca é guardada. */
+var CH_SESSAO='icdemo-sessao',CH_ABA='icdemo-aba',CH_PERM='icdemo-permanecer',CH_AVISO='icdemo-aviso',CH_TENT='icdemo-tentativas';
+var sb=null,FIXA=false,PERM=false,SAINDO=false;
+function guarda(tipo){ // se o navegador bloquear o armazenamento, usa a memória em vez de quebrar
+ var mem={},st=null;try{st=window[tipo];st.setItem('icdemo-prova','1');st.removeItem('icdemo-prova')}catch(e){st=null}
+ return {getItem:function(k){return st?st.getItem(k):(k in mem?mem[k]:null)},setItem:function(k,v){try{if(st){st.setItem(k,v);return}}catch(e){}mem[k]=String(v)},removeItem:function(k){if(st)st.removeItem(k);delete mem[k]}};
+}
+var LOCAL=guarda('localStorage'),ABA=guarda('sessionStorage');
+// cada aba sem "permanecer conectado" tem a sua chave: sair em uma não derruba as outras
+function chaveAba(){var k=ABA.getItem(CH_ABA);if(!k){k=CH_SESSAO+'-aba-'+Math.random().toString(36).slice(2,10);ABA.setItem(CH_ABA,k)}return k}
+function chaveSessao(){return FIXA?CH_SESSAO:chaveAba()}
+function temSessao(){return !!(FIXA?LOCAL:ABA).getItem(chaveSessao())}
+function limparSessao(){var st=FIXA?LOCAL:ABA,k=chaveSessao();[k,k+'-user',k+'-code-verifier'].forEach(function(x){st.removeItem(x)})}
+// só estes motivos do servidor encerram uma sessão; pausa, queda, limite ou página de rede não encerram
+var RE_FIM=/refresh.?token|session|banned|user.?not.?found|invalid_grant/i;
+function buscar(url,op){
+ return fetch(url,op).then(function(r){
+  if(r.ok||String((url&&url.url)||url).indexOf('/auth/v1/token')<0)return r;
+  return r.clone().text().then(function(x){if(r.status>=400&&r.status<500&&r.status!==429&&x.trim().charAt(0)==='{'&&RE_FIM.test(x))return r;throw new TypeError('Failed to fetch')});
+ });
+}
+function criarCliente(){
+ if(sb){try{sb.auth.stopAutoRefresh()}catch(e){}}
+ sb=window.supabase.createClient(window.CONFIG.url,window.CONFIG.chave,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storage:FIXA?LOCAL:ABA,storageKey:chaveSessao()},global:{fetch:buscar}});
+ var este=sb;
+ sb.auth.onAuthStateChange(function(ev){if(ev==='SIGNED_OUT'&&este===sb&&USUARIO&&!SAINDO&&!temSessao())encerrar('Sua sessão terminou. Entre novamente.')});
+}
+try{PERM=LOCAL.getItem(CH_PERM)==='1';FIXA=!temSessao()&&!!LOCAL.getItem(CH_SESSAO);criarCliente()}catch(e){sb=null}
+// fim da sessão: apaga os tokens deste aparelho e recarrega, para nenhum dado continuar na tela ou na memória
+function encerrar(msg){if(SAINDO)return;SAINDO=true;limparSessao();if(msg)ABA.setItem(CH_AVISO,msg);location.hash='';location.reload()}
+// a conta foi desativada ou a sessão foi revogada? (falha de rede ou de servidor nunca conta como "sim")
+function sessaoRevogada(){
+ return sb.auth.getUser().then(function(r){var e=r.error;return !!e&&(e.name==='AuthSessionMissingError'||((e.status===401||e.status===403||e.status===404)&&RE_FIM.test((e.code||'')+' '+(e.message||''))))},function(){return false});
+}
+function conferirAcesso(){
+ if(!USUARIO||!sb||SAINDO)return Promise.resolve();
+ return sb.auth.getSession().then(function(r){
+  if(!r.data||!r.data.session){if(!temSessao())encerrar('Sua sessão terminou. Entre novamente.');return}
+  return Promise.all([sessaoRevogada(),sb.rpc('meu_estado')]).then(function(x){
+   if(x[0])return encerrar('Sua sessão foi encerrada. Entre novamente.');
+   if(!x[1].error&&(!x[1].data||!x[1].data.ativo))encerrar('Este login não tem acesso ao sistema. Fale com o administrador.');
+  });
+ }).catch(function(){});
+}
+setInterval(conferirAcesso,60000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)conferirAcesso()});
+window.addEventListener('pageshow',function(e){if(e.persisted&&USUARIO&&!temSessao())location.reload()}); // "voltar" do Safari depois de sair
 function erroAmigavel(e){
  if(!e)return 'Erro desconhecido.';
  var m=e.message||String(e);
@@ -1373,6 +1420,7 @@ function sairDoCanal(){
 // põe o cursor no campo só se a pessoa ainda não estiver digitando (evita a senha cair no campo errado)
 function focarSeLivre(id){var a=document.activeElement,e=$(id);if(e&&(!a||a===document.body||!$('login').contains(a)))e.focus()}
 function telaLogin(msg){
+ if(!msg){msg=ABA.getItem(CH_AVISO)}ABA.removeItem(CH_AVISO);
  USUARIO=null;perfil=null;sairDoCanal();
  var ult='';try{ult=localStorage.getItem('icdemo-ultimo-usuario')||''}catch(e){}
  var L=$('login');L.classList.add('on');
@@ -1380,14 +1428,18 @@ function telaLogin(msg){
   (msg?'<div class="al bad">'+esc(msg)+'</div>':'')+
   '<label class="f">Usuário<input id="lg_u" autocomplete="username" autocapitalize="none" spellcheck="false" required value="'+esc(ult)+'"></label>'+
   '<label class="f">Senha<input id="lg_s" type="password" autocomplete="current-password" required></label>'+
+  '<label class="perm"><input type="checkbox" id="lg_p"'+(PERM?' checked':'')+' aria-describedby="lg_pd"><span>Permanecer conectado<small id="lg_pd">Marque só em aparelho seu. Sem marcar, você sai ao fechar.</small></span></label>'+
   '<button class="btn p" type="submit" id="lg_b">Entrar</button><p class="sm mu" style="margin:0">Esqueceu a senha? Peça uma senha provisória ao administrador.</p></div><footer class="credito" style="padding:0 20px 16px">Desenvolvido por Gustavo Ferreira</footer></form>';
  setTimeout(function(){focarSeLivre(ult?'lg_s':'lg_u')},50);
 }
 function entrar(ev){
  ev.preventDefault();var b=$('lg_b');if(b){b.disabled=true;b.textContent='Entrando…'}
- var u=$('lg_u').value.trim().toLowerCase();
+ var u=$('lg_u').value.trim().toLowerCase();PERM=$('lg_p').checked;
  chamarServidor({acao:'entrar',usuario:u,senha:$('lg_s').value}).then(function(r){
   try{localStorage.setItem('icdemo-ultimo-usuario',u)}catch(e){}
+  limparSessao();if(FIXA!==PERM){FIXA=PERM;limparSessao();criarCliente()}
+  LOCAL.setItem(CH_PERM,PERM?'1':'0');
+  if(PERM)try{navigator.storage.persist().catch(function(){})}catch(e){} // pede ao navegador para não descartar os dados do sistema
   return sb.auth.setSession({access_token:r.access_token,refresh_token:r.refresh_token}).then(function(s){if(s.error)throw s.error;return iniciar(s.data&&s.data.session)});
  }).catch(function(e){telaLogin(e.message||erroAmigavel(e))});
 }
@@ -1406,28 +1458,56 @@ function definirSenha(ev){
  $('pa_b').disabled=true;
  chamarServidor({acao:'trocar_senha_inicial',nova_senha:s}).then(function(){toast('Senha criada. Bem-vindo!');return iniciar()}).catch(function(e){telaPrimeiroAcesso(est,e.message)});
 }
+function noMaximo(ms,p){return Promise.race([Promise.resolve(p).catch(function(){}),new Promise(function(ok){setTimeout(ok,ms)})])}
+// Sair encerra a sessão DESTE aparelho no servidor e apaga os tokens daqui, mesmo sem internet
 function sair(){
- Promise.resolve(sb.rpc('registrar_evento',{p_acao:'sair'})).catch(function(){}).then(function(){return sb.auth.signOut()}).catch(function(){}).then(function(){location.hash='';location.reload()});
+ if(SAINDO)return;SAINDO=true;
+ noMaximo(3000,sb.rpc('registrar_evento',{p_acao:'sair'})).then(function(){return noMaximo(5000,sb.auth.signOut({scope:'local'}))}).then(function(){limparSessao();location.hash='';location.reload()});
 }
-function iniciar(sessao){ // sessao: a que acabou de ser criada no login (evita reler antes de ela ser gravada)
+// servidor fora do ar com sessão guardada: espera e tenta de novo, sem pedir a senha e sem apagar a sessão
+var tIndisp=null;
+function telaIndisponivel(){
+ USUARIO=null;perfil=null;sairDoCanal();
+ var n=+ABA.getItem(CH_TENT)||0;ABA.setItem(CH_TENT,n+1);
+ var L=$('login');L.classList.add('on');
+ L.innerHTML='<div class="mdl" id="indisp" role="status" style="max-width:400px;margin-top:8vh"><div class="mh"><h2>Impacto e Cia</h2></div><div class="mb" style="display:flex;flex-direction:column;gap:12px"><div class="al warn">'+(navigator.onLine===false?'Este aparelho está sem internet.':'O servidor não respondeu agora.')+'</div><p style="margin:0">Você continua conectado. O sistema abre sozinho assim que a conexão voltar.</p>'+
+  '<button class="btn p" onclick="location.reload()">Tentar agora</button><a href="#" class="sm" onclick="sair();return false">Sair desta conta</a></div><footer class="credito" style="padding:0 20px 16px">Desenvolvido por Gustavo Ferreira</footer></div>';
+ clearTimeout(tIndisp);tIndisp=setTimeout(sondar,Math.min(60000,5000*Math.pow(2,n)));
+}
+function sondar(){
+ if(SAINDO||!$('indisp'))return;clearTimeout(tIndisp);
+ noMaximo(15000,chamarServidor({acao:'estado'})).then(function(d){if(SAINDO||!$('indisp'))return;if(d)location.reload();else tIndisp=setTimeout(sondar,15000)});
+}
+window.addEventListener('online',sondar);
+function iniciar(sessao,renovou){ // sessao: a que acabou de ser criada no login (evita reler antes de ela ser gravada)
+ var demora=setTimeout(function(){var e=document.querySelector('#login p.mu');if(!USUARIO&&e&&e.textContent==='Carregando…')e.textContent='O servidor está demorando para responder. Você continua conectado; aguarde…'},8000);
  return (sessao?Promise.resolve({data:{session:sessao}}):sb.auth.getSession()).then(function(r){
   var s=r.data&&r.data.session;
-  if(!s){telaLogin();return}
-  return rpc('meu_estado').then(function(est){
-   if(!est||!est.ativo){return sb.auth.signOut().then(function(){telaLogin('Este login não tem acesso ao sistema. Fale com o administrador.')})}
+  if(!s){if(temSessao())throw r.error||new Error('sem resposta');telaLogin();return}
+  return Promise.all([rpc('meu_estado'),sessao?false:sessaoRevogada()]).then(function(x){
+   var est=x[0];
+   if(x[1])return encerrar('Sua sessão foi encerrada. Entre novamente.');
+   if(!est||!est.ativo)return noMaximo(5000,sb.auth.signOut({scope:'local'})).then(function(){limparSessao();telaLogin('Este login não tem acesso ao sistema. Fale com o administrador.')});
    if(est.deve_trocar_senha){telaPrimeiroAcesso(est);return}
    USUARIO={id:est.id,usuario:est.usuario,nome:est.nome,papel:est.papel,funcoes:est.funcoes||[]};
-   if(est.papel==='painel'&&window.iniciarPainelTV){perfil='painel';$('login').classList.remove('on');$('login').innerHTML='';return iniciarPainelTV()}
+   if(est.papel==='painel'&&window.iniciarPainelTV){perfil='painel';ABA.removeItem(CH_TENT);$('login').classList.remove('on');$('login').innerHTML='';return iniciarPainelTV()}
    perfil=est.papel==='admin'?'admin':'patio';
    document.body.classList.toggle('patio',!isAdm());
    if(!isAdm())lerFila();
    return (isAdm()?Promise.all([carregar(),carregarTarefas()]):carregarPatio()).then(function(){
+    ABA.removeItem(CH_TENT);
     $('login').classList.remove('on');$('login').innerHTML='';
     var h=(location.hash||'').slice(1);page=menu().some(function(m){return m[0]===h&&(!m[3]||isAdm())})?h:menu()[0][0];
     render();conectarSis();if(!isAdm())processarFila();
    });
   });
- }).catch(function(e){telaLogin(erroAmigavel(e))});
+ }).catch(function(e){
+  if(SAINDO)return;
+  if(!temSessao())return telaLogin(erroAmigavel(e));
+  // token recusado pelo banco: renova uma vez; se o servidor disser que a sessão acabou, volta ao login
+  if(!renovou&&e&&(e.status===401||/^PGRST30/.test(e.code||'')))return sb.auth.refreshSession().then(function(r){if(!r.error)return iniciar(null,true);if(temSessao())telaIndisponivel();else telaLogin('Sua sessão terminou. Entre novamente.')});
+  telaIndisponivel();
+ }).then(function(){clearTimeout(demora)});
 }
 // Funções do administrador: se alguém sem o papel chamar pelo console, a tela recusa (e o banco também recusa).
 ['novoVeiculo','salvarVeiculo','importarOrcamento','aplicarOrcamento','marcarChegada','mudarDataChegada','mudarFornec','mudarEtapa','salvarObs','addFoto','dlgPecaOS','addPecaOS','dlgReceb','salvarReceb','dlgCusto','salvarCusto','dlgPeca','salvarPeca','dlgMov','salvarMov','baixar','dlgLanc','salvarLanc','dlgCli','salvarCli','dlgAval','salvarAval','openTpl','agendar','dlgFunc','salvarFunc','salvarOcorr','gerarDoc','assinar','gerarRecibo','corrigirRecibo','salvarCorrecaoRecibo','confirmarPrevisao','salvarEmpresa','dlgTarefa','salvarTarefa','dlgDesignar','salvarDesignar','reabrirTarefa','excluirTarefa','dlgUsuario','salvarUsuario','dlgProvisoria','gerarProvisoria','dlgAtivo','novaFuncao','alterarFuncao','openOS','moverEtapa'].forEach(function(n){
@@ -1448,8 +1528,8 @@ var FALTOU=['V2N','kbMover','salvarCompetencias','salvarChecklists','iniciarPain
 if(FALTOU){document.body.innerHTML='<div id="faltou" style="max-width:420px;margin:18vh auto;padding:24px;text-align:center;font-family:sans-serif"><h2>O sistema não carregou por completo</h2><p>A conexão falhou durante a abertura. Nenhum dado foi alterado.</p><button class="btn p" style="min-height:44px" onclick="location.reload()">Recarregar</button><p style="margin-top:28px;font-size:11px;color:#94a3b8;font-weight:400">Desenvolvido por Gustavo Ferreira</p></div>'}
 else if(!sb||!window.CONFIG){telaLogin('Não foi possível carregar o sistema. Verifique a conexão com a internet e recarregue a página.')}
 else{
- sb.auth.onAuthStateChange(function(ev){if(ev==='SIGNED_OUT'&&USUARIO)telaLogin('Sua sessão terminou. Entre novamente.')});
- chamarServidor({acao:'estado'}).then(function(d){if(d&&d.configurado===false){location.href='./';return}return iniciar()}).catch(function(){return iniciar()});
+ if(temSessao())iniciar(); // já conectado: vai direto ao painel, sem passar pela tela de login
+ else chamarServidor({acao:'estado'}).then(function(d){if(d&&d.configurado===false){location.href='./';return}return iniciar()}).catch(function(){return iniciar()});
 }
 </script>
 </body>

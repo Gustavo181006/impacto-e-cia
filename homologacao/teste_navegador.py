@@ -38,8 +38,8 @@ with sync_playwright() as pw:
         c.route('**/*', rota); return c
     def pagina(c, nome):
         p = c.new_page(); p.on('pageerror', lambda e: ERROS.append(f'{nome}: {e}')); p.on('dialog', lambda d: d.accept()); return p
-    def entrar(p, u, sel='#nav a', url='/sistema/'):
-        p.goto(LOCAL + url); p.wait_for_selector('#lg_u'); p.fill('#lg_u', u); p.fill('#lg_s', SENHAS[u]); p.click('#lg_b'); p.wait_for_selector(sel, timeout=20000); p.wait_for_timeout(500)
+    def entrar(p, u, sel='#nav a', url='/sistema/', fixa=True):
+        p.goto(LOCAL + url); p.wait_for_selector('#lg_u'); p.fill('#lg_u', u); p.fill('#lg_s', SENHAS[u]); p.set_checked('#lg_p', fixa); p.click('#lg_b'); p.wait_for_selector(sel, timeout=20000); p.wait_for_timeout(500)
     def J(p, js): return json.loads(p.evaluate('JSON.stringify(' + js + ')'))
     def ate(p, js, seg=10):
         ini = time.time()
@@ -171,6 +171,24 @@ with sync_playwright() as pw:
         antes = sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'")
         velha.evaluate(f"(function(){{getOS({os_}).obs='antiga na fase 1';persistir();return garantirSalvo()}})()")
         checar(sql("select md5((valor->'V2')::text) from public.sistema_doc where chave='operacional'") == antes and sql(f"select o->>'obs' from public.sistema_doc, jsonb_array_elements(valor->'OS') o where chave='operacional' and o->>'id'='{os_}'") == 'antiga na fase 1', 'fase 1: aba antiga salva sem apagar a 2.0')
+    print('== 7. Sessão ("Permanecer conectado") com a autenticação real ==')
+    for c in list(nav.contexts): c.close()
+    CH = 'chefe.ficticio'; LA = 'lanterneiro.ficticio'; GUARDADA = "JSON.parse(localStorage.getItem('impacto-e-cia-sessao')||'null')"
+    ident = lambda u: sql(f"select id from public.usuarios where usuario = '{u}'"); nses = lambda u: int(sql(f"select count(*) from auth.sessions where user_id = '{ident(u)}'"))
+    encerra = lambda u: sql(f"select public.encerrar_sessoes('{ident(u)}')"); vencer = "(function(){var k='impacto-e-cia-sessao',s=JSON.parse(localStorage.getItem(k));s.expires_at=1;localStorage.setItem(k,JSON.stringify(s))})()"
+    def login_visivel(p):
+        try: p.wait_for_selector('#lg_u', timeout=15000); return p.evaluate(GUARDADA) is None
+        except Exception: print('      tela:', p.inner_text('body')[:200]); return False
+    encerra(CH); c1 = contexto(); a = pagina(c1, 'sessão A'); entrar(a, CH); c2 = contexto(390, 844); b = pagina(c2, 'sessão B'); entrar(b, CH, '#view h1')
+    r1 = a.evaluate(GUARDADA)['refresh_token']; a.evaluate(vencer); a.reload(); a.wait_for_selector('#nav a', timeout=20000); s2 = a.evaluate(GUARDADA)
+    checar(s2['refresh_token'] != r1 and s2['expires_at'] > time.time(), 'token vencido: renovado sozinho, com token novo, sem pedir senha')
+    checar(nses(CH) == 2, 'dois aparelhos, duas sessões', nses(CH)); a.evaluate('sair()'); checar(login_visivel(a) and nses(CH) == 1, 'Sair encerra a sessão deste aparelho no servidor', nses(CH))
+    b.evaluate('conferirAcesso()'); b.wait_for_timeout(1500); checar(b.evaluate('!!USUARIO'), 'o outro aparelho continua conectado')
+    encerra(CH); b.evaluate('conferirAcesso()'); checar(login_visivel(b), 'sessão revogada pelo servidor: o aparelho sai em seguida')
+    entrar(b, CH, '#view h1'); b.evaluate(vencer); encerra(CH); b.reload(); checar(login_visivel(b), 'token vencido de sessão revogada: a renovação é recusada e pede login')
+    entrar(b, LA, '#view h1'); sql(f"update public.usuarios set ativo = false where usuario = '{LA}'"); b.evaluate('conferirAcesso()'); checar(login_visivel(b) and 'não tem acesso' in b.inner_text('#login'), 'conta desativada: perde o acesso')
+    sql(f"update public.usuarios set ativo = true where usuario = '{LA}'"); entrar(b, LA, '#view h1', fixa=False)
+    checar(b.evaluate(GUARDADA) is None and b.evaluate("Object.keys(sessionStorage).some(function(k){return k.indexOf('impacto-e-cia-sessao-aba-')===0})"), 'desmarcada: a sessão fica só na aba')
     checar(not ERROS, 'sem erros de JavaScript em nenhuma tela', ERROS[:5]); checar(not FORA, 'nenhuma página procurou outro servidor', FORA[:3]); nav.close()
 print(f'\n{len(OKS)} ok, {len(FALHAS)} falhas')
 for f in FALHAS: print(' - ', f)

@@ -7,7 +7,7 @@
    Os dados fictícios são criados na primeira visita, com datas relativas ao dia de hoje. */
 (function () {
   'use strict';
-  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 4;
+  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', GUARDA = null, FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 4;
   var CENARIOS = { completa: 'Oficina completa', reduzida: 'Equipe reduzida' };
   function cenario() { var c = ler(CEN); return CENARIOS[c] ? c : 'completa'; }
   var mem = {};
@@ -40,9 +40,10 @@
 
   /* sessão do navegador */
   function sessaoAtual() {
-    var s = null; try { s = JSON.parse(ler(SESSAO) || 'null'); } catch (e) {}
-    if (!s || !DB.sessoes[s.access_token]) return null;
-    return s;
+    var s = null; try { s = JSON.parse((GUARDA ? GUARDA.getItem(SESSAO) : ler(SESSAO)) || 'null'); } catch (e) {}
+    if (s && DB.sessoes[s.access_token]) return s;
+    if (s && GUARDA) GUARDA.removeItem(SESSAO); // sessão de antes de "Restaurar dados": o simulador a esquece, como o Supabase faria
+    return null;
   }
   function uidAtual() { var s = sessaoAtual(); return s ? DB.sessoes[s.access_token] : null; }
   function novoToken(uid) { var t = 'demo.' + uid + '.' + Math.random().toString(36).slice(2); DB.sessoes[t] = uid; return t; }
@@ -442,14 +443,17 @@
             abrir(); var uid = DB.sessoes[s && s.access_token];
             if (!uid) return { data: { session: null }, error: { message: 'Sessão inválida.' } };
             var ses = { access_token: s.access_token, refresh_token: s.access_token, user: { id: uid } };
-            gravar(SESSAO, JSON.stringify(ses)); return { data: { session: ses, user: ses.user }, error: null };
+            if (GUARDA) GUARDA.setItem(SESSAO, JSON.stringify(ses)); else gravar(SESSAO, JSON.stringify(ses)); return { data: { session: ses, user: ses.user }, error: null };
           });
         },
         getSession: function () { return depois(null).then(function () { abrir(); return { data: { session: sessaoAtual() }, error: null }; }); },
+        getUser: function () { return depois(null).then(function () { abrir(); var u = uidAtual(); return u ? { data: { user: { id: u } }, error: null } : { data: { user: null }, error: { status: 403, code: 'session_not_found', message: 'Session not found' } }; }); },
+        refreshSession: function () { return this.getSession(); },
+        stopAutoRefresh: function () { return Promise.resolve(); },
         signOut: function () {
           return depois(null).then(function () {
             abrir(); var s = sessaoAtual(); if (s) { delete DB.sessoes[s.access_token]; salvar(); }
-            apagar(SESSAO); ouvintes.forEach(function (f) { try { f('SIGNED_OUT', null); } catch (e) {} }); return { error: null };
+            if (GUARDA) GUARDA.removeItem(SESSAO); else apagar(SESSAO); ouvintes.forEach(function (f) { try { f('SIGNED_OUT', null); } catch (e) {} }); return { error: null };
           });
         },
         onAuthStateChange: function (f) { ouvintes.push(f); return { data: { subscription: { unsubscribe: function () { ouvintes = ouvintes.filter(function (x) { return x !== f; }); } } } }; }
@@ -478,7 +482,7 @@
       removeChannel: function () { return Promise.resolve('ok'); }
     };
   }
-  window.supabase = { createClient: function () { abrir(); return cliente(); } };
+  window.supabase = { createClient: function (url, chave, op) { var a = (op && op.auth) || {}; if (a.storage) { GUARDA = a.storage; SESSAO = a.storageKey || SESSAO; } abrir(); return cliente(); } };
   window.DEMO = { restaurar: function () { restaurar(); }, banco: function () { return abrir(); }, cenario: function (c) { if (c) { if (!CENARIOS[c]) throw new Error('Cenário inválido'); restaurar(c); } return cenario(); }, CENARIOS: CENARIOS };
 
   /* ---------------- aviso de demonstração na tela ---------------- */

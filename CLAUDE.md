@@ -34,7 +34,9 @@ gere de novo e rode `testes/teste_demo.py`. Nunca apontar a demonstração para 
 ## Versão 2.0 (branch `dev/impacto-2.0`)
 Módulos em `site/modulos/` (ver `DESENVOLVIMENTO.md`). Dados novos em `operacional.V2` e `restrito.V2R`; `o.etapa` fica
 sempre 0–10 (etapas 11/12 em `o.etapaX`). Migrações ainda não aplicadas ficam em `supabase/pendentes/`.
-Testes: `testes/teste_telas.py`, `testes/teste_demo.py`, `testes/teste_v2.py`, `testes/teste_estabilizacao.py` e `testes/teste_registro_escritorio.py` devem passar.
+Testes: `testes/teste_telas.py`, `testes/teste_demo.py`, `testes/teste_v2.py`, `testes/teste_estabilizacao.py`, `testes/teste_registro_escritorio.py` e `testes/teste_sessao.py` devem passar.
+Sessão: "Permanecer conectado" guarda os tokens no localStorage; desmarcado, no sessionStorage. A senha nunca é guardada. Só recusa explícita do
+servidor (RE_FIM) apaga a sessão; queda, pausa ou limite do servidor nunca apagam. Sair encerra só a sessão do aparelho.
 O escritório registra tarefas do pátio por `registrar_tarefa_escritorio` (migração pendente `20261223090000`): nunca exigir o celular do funcionário.
 Impedimentos: a regra fica em `V2N.impedimentos`; `o.bloq` é a projeção para o pátio (só motivo da lista fechada) e o banco recusa
 iniciar/concluir tarefa impedida (migração pendente `20261222090000`). A versão antiga descarta `V2` ao salvar: backup antes de reverter.

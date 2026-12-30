@@ -45,8 +45,8 @@ with sync_playwright() as pw:
     pg.on('console', lambda m: m.type == 'error' and 'Failed to load resource' not in m.text and 'Failed to fetch' not in m.text and erros.append('console: ' + m.text))
     pg.on('dialog', lambda d: d.accept())
 
-    def entrar(u):
-        pg.goto(BASE); pg.wait_for_selector('#lg_u'); pg.fill('#lg_u', u); pg.fill('#lg_s', 'x'); pg.click('#lg_b')
+    def entrar(u, permanecer=False):  # só com "Permanecer conectado" a sessão vale também em outra aba
+        pg.goto(BASE); pg.wait_for_selector('#lg_u'); pg.fill('#lg_u', u); pg.fill('#lg_s', 'x'); pg.set_checked('#lg_p', permanecer); pg.click('#lg_b')
         pg.wait_for_selector('#tv .tv-top' if u == 'demo.painel' else '#nav a', timeout=10000); pg.wait_for_timeout(600)
     def sair():
         pg.evaluate('sair()'); pg.wait_for_selector('#lg_u', timeout=10000)
@@ -259,7 +259,7 @@ with sync_playwright() as pw:
         html = antigo.stdout
         for velho, novo, n in gd.TROCAS: html = html.replace(velho, novo)
         checar('v2-nucleo' not in html and not any(p in html for p in gd.PROIBIDO), 'página antiga ligada só ao banco simulado, sem nenhum módulo da 2.0')
-        entrar('demo.admin')
+        entrar('demo.admin', True)
         os_id = J("(function(){var o=OS.filter(function(o){return o.etapa<9})[0];return o.id})()")
         A(f"""(function(){{var o=getOS({os_id}),b={{cod:'—',qtd:1,custo:0,origem:'Seguradora',chegou:false,chegouEm:null}};
           o.pecas=[1,2,3].map(function(i){{return Object.assign({{nome:i<3?'Farol':'Grade',situ:'pedida',forn:'Fornecedor '+i,prev:new Date(),resp:'Resp '+i,obs:'obs '+i,pid:'p'+i,hist:[{{dt:new Date(),txt:'h'+i}}]}},b)}});

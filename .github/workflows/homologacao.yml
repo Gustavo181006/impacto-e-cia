@@ -8,7 +8,7 @@ on:
       parte:
         description: O que testar
         type: choice
-        options: [tudo, fase1, completa, telas]
+        options: [tudo, fase1, completa, telas, sessao]
         default: tudo
 concurrency:
   group: homologacao
@@ -18,7 +18,7 @@ permissions:
 jobs:
   banco:
     # fase1 = exatamente a primeira implantação (três migrações num arquivo, função do servidor que está no ar); completa = com a TV
-    if: github.event.repository.private && inputs.parte != 'telas'
+    if: github.event.repository.private && inputs.parte != 'telas' && inputs.parte != 'sessao'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -82,3 +82,17 @@ jobs:
             [ "$(cat "$RUNNER_TEMP/$t.cod")" = 0 ] || ruim=1
           done
           exit $ruim
+  sessao: # "Permanecer conectado" no motor do Chrome e no do Safari (WebKit)
+    if: github.event.repository.private && (inputs.parte == 'sessao' || inputs.parte == 'tudo')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: { motor: [chromium, webkit] }
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q playwright && playwright install --with-deps ${{ matrix.motor }}
+      - run: |
+          NAVEGADOR=${{ matrix.motor }} python3 testes/teste_sessao.py 1 > 1.log 2>&1 & a=$!
+          NAVEGADOR=${{ matrix.motor }} python3 testes/teste_sessao.py 2 > 2.log 2>&1 & b=$!
+          r=0; wait $a || r=1; wait $b || r=1; cat 1.log 2.log; exit $r
