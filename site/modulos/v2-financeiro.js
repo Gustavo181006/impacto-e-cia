@@ -5,7 +5,8 @@
      por isso não existe segunda lista para duplicar. Campos novos: comp (AAAA-MM), tipo, rec, parc, func, nat, direto, anexos.
    - V2R.fin.rec: modelos das despesas que se repetem. Cada mês gera um lançamento identificado por (rec, comp).
    Regras:
-   - Competência: receita entra na ENTREGA do veículo; despesa entra no mês de competência.
+   - Competência: receita entra no FATURAMENTO do veículo (por padrão, na entrega; pode ser antes, depois ou "ainda não"); despesa entra no mês de competência.
+     A situação operacional (etapa do pátio) e a financeira (faturado, recebido) são independentes.
    - Caixa: entra e sai na data do pagamento.
    - Conta ligada a veículo é o PAGAMENTO de um custo direto: aparece no caixa, nunca nas despesas gerais.
    - Falta informação: o lucro fica "a apurar". */
@@ -59,7 +60,8 @@ function retrabalhoOS(o) { var t = 0; (V2.retrab || []).forEach(function (r) { v
 function custosLeg(o) { var pecas = contasOS(o, true).filter(function (f) { return !f.comp; }).slice(); return c2(sum((o.custos || []).filter(function (c) { var i = pecas.findIndex(function (f) { return c2(f.valor) === c2(c.valor) && f.desc.indexOf(c.desc) === 0; }); if (i >= 0) { pecas.splice(i, 1); return false; } return true; }), function (c) { return c.valor; })); }
 function outrosOS(o) { var v = campo(o, 'outros'); return c2((v == null ? custosLeg(o) : v) + retrabalhoOS(o)); }
 function custosOS(o) { return c2((custoPecasOS(o) || 0) + outrosOS(o)); } // custos conhecidos
-function recebidoOS(o) { return c2(Math.max(o.recebido || 0, sum(FIN.filter(function (f) { return f.t === 'r' && f.pag && f.os === o.id; }), function (f) { return f.valor; }))); }
+function devolvidoOS(o) { return c2(sum(CAIXA.filter(function (c) { return c.nat === 'devol' && c.os === o.id; }), function (c) { return c.valor; })); }
+function recebidoOS(o) { return c2(Math.max(o.recebido || 0, sum(FIN.filter(function (f) { return f.t === 'r' && f.pag && f.os === o.id; }), function (f) { return f.valor; })) - devolvidoOS(o)); }
 function pendenteOS(o) { var r = receita(o); return r == null ? null : c2(Math.max(0, r - recebidoOS(o))); }
 function contasOS(o, peca, menos) { return FIN.filter(function (f) { return f !== menos && f.t === 'p' && f.os === o.id && (f.cat === 'Peças') === peca; }); }
 function sugestaoPecas(o, menos) { return c2(Math.max(sum(o.pecas.filter(function (p) { return p.origem === 'Oficina'; }), function (p) { return p.qtd * p.custo; }), sum(contasOS(o, true, menos), function (f) { return f.valor; }))); }
@@ -74,6 +76,7 @@ function faltas(o) {
   if (custoPecasOS(o) != null && sugestaoPecas(o) > custoPecasOS(o) + 0.009) l.push({ t: 'as peças já registradas neste veículo somam ' + brl(sugestaoPecas(o)) + ', mais que o custo informado' });
   if (campo(o, 'outros') != null && sum(contasOS(o, false), function (f) { return f.valor; }) > campo(o, 'outros') + 0.009) l.push({ t: 'as contas ligadas somam mais que os outros custos informados' });
   if (campo(o, 'outros') == null) { var lg = c2(sum(contasOS(o, false).filter(function (f) { return f.comp; }), function (f) { return f.valor; })); if (lg > 0) l.push({ bloq: 1, t: 'há ' + brl(lg) + ' em contas ligadas, mas “Outros custos” está vazio' }); }
+  if (entregue(o) && campo(o, 'fat') === 'nao') l.push({ t: 'veículo entregue e ainda não faturado' });
   if (receita(o) != null && recebidoOS(o) > receita(o) + 0.009) l.push({ t: 'recebido maior que a receita do veículo' });
   return l;
 }
@@ -81,6 +84,17 @@ function completo(o) { return !faltas(o).some(function (x) { return x.bloq; }); 
 function lucroOS(o) { return completo(o) ? c2(receita(o) - custosOS(o)) : null; }
 function margemDe(l, r) { return l == null || !(r > 0) ? null : l / r * 100; }
 function entregue(o) { return et(o) === 10 && !recusada(o); }
+// quando o veículo conta como faturado: na entrega (automático), numa data informada, ou ainda não
+function dataFat(o) { if (recusada(o)) return null; var m = campo(o, 'fat'); if (m === 'nao') return null; var d = m === 'data' ? campo(o, 'fatDt') : entregue(o) ? o.entregue : null; return d ? new Date(d) : null; }
+function faturado(o) { return !!dataFat(o); }
+function situFin(o) {
+  if (recusada(o)) return ['Cancelado', 'mut']; if (aprovado(o) == null) return ['Sem aprovação', 'mut']; var rec = receita(o), pago = recebidoOS(o);
+  if (rec != null && pago >= rec - 0.009 && faturado(o)) return ['Quitado', 'ok'];
+  if (faturado(o)) return pago > 0 ? ['Recebido em parte', 'warn'] : ['Faturado, a receber', 'warn'];
+  if (pago > 0) return ['Adiantado', 'ok'];
+  return entregue(o) ? ['A faturar', 'bad'] : ['Não faturado', 'mut'];
+}
+function bFin(o) { var x = situFin(o); return '<span class="b ' + x[1] + '">' + x[0] + '</span>'; }
 
 /* ================= período ================= */
 var per = { t: 'mes', m: null, a: null, ini: null, fim: null };
@@ -95,7 +109,7 @@ function intervalo(p) {
 }
 function dentro(x, I) { if (!x) return false; x = new Date(x); return x >= I.ini && x < I.fim; }
 function compNo(f, I) { var m = compDe(f); return m in I.inteiro && (I.inteiro[m] || dentro(f.venc, I)); } // mês cortado pelo período: vale o vencimento
-function inicioDados() { var l = FIN.map(compDe).concat(OS.filter(function (o) { return o.entregue; }).map(function (o) { return ym(new Date(o.entregue)); })).sort(); return l[0] || mesAtual(); }
+function inicioDados() { var l = FIN.map(compDe).concat(OS.map(dataFat).filter(Boolean).map(ym)).sort(); return l[0] || mesAtual(); }
 
 /* ================= apuração ================= */
 function semSalario(m) { return daFolha(m).filter(function (f) { return !(f.salario > 0) && !f.semSalario && !FIN.some(function (x) { return x.func === f.id && compDe(x) === m; }); }); }
@@ -105,9 +119,10 @@ function folhaFaltando(m) { // funcionários com salário cadastrado e sem salá
   if (folhaInteira(m)) return []; // folha lançada em um valor só
   return daFolha(m).filter(function (f) { return f.salario > 0 && !FIN.some(function (x) { return x.func === f.id && x.nat === 'salario' && compDe(x) === m; }); });
 }
+function saiu(c) { return c.tipo !== 'e' && c.tipo !== 't'; } // transferência entre contas não muda o total
 function apurar(p) {
   var I = intervalo(p), R = { I: I }, at = mesAtual(), veio = function (m) { return I.meses.length === 1 || m <= at; }; // no ano em curso, os meses que ainda não chegaram ficam de fora
-  R.ent = OS.filter(function (o) { return entregue(o) && dentro(o.entregue, I); });
+  R.ent = OS.filter(function (o) { return dentro(dataFat(o), I); }); // veículos FATURADOS no período
   R.avulsas = FIN.filter(function (f) { return f.t === 'r' && !f.os && dentro(f.venc, I) && veio(ym(f.venc)); });
   R.fat = c2(sum(R.ent, receita) + sum(R.avulsas, function (f) { return f.valor; }));
   R.perd = OS.filter(function (o) { return recusada(o) && custoRec(o) > 0 && dentro(o.saida || o.comercial.dt, I); }); R.vPerd = c2(sum(R.perd, custoRec));
@@ -127,7 +142,7 @@ function apurar(p) {
     var ff = folhaFaltando(m); if (ff.length) R.pend.push({ go: 'folha', m: m, t: 'Folha de ' + nomeMes(m) + ': ' + plural(ff.length, 'funcionário sem salário lançado', 'funcionários sem salário lançado') });
     var ss = folhaInteira(m) ? [] : semSalario(m); if (ss.length) R.pend.push({ go: 'folha', m: m, t: nomeMes(m) + ': ' + plural(ss.length, 'funcionário sem salário cadastrado', 'funcionários sem salário cadastrado') });
   });
-  OS.forEach(function (o) { if (entregue(o) && !o.entregue) R.pend.push({ os: o.id, t: 'OS ' + o.id + ' · ' + o.veiculo + ': entregue sem data, não entra em nenhum mês' }); });
+  OS.forEach(function (o) { if (entregue(o) && !o.entregue && !campo(o, 'fat')) R.pend.push({ os: o.id, t: 'OS ' + o.id + ' · ' + o.veiculo + ': entregue sem data, não entra em nenhum mês' }); });
   if (I.quebrado) R.pend.push({ t: 'O período corta um mês ao meio. Salário, aluguel e outras contas mensais não se dividem por dia: para o lucro líquido, use meses inteiros' });
   if (I.meses[0] > at) R.pend.push({ t: 'Este mês ainda não começou' });
   R.ok = !R.pend.length;
@@ -135,7 +150,7 @@ function apurar(p) {
   R.receb = FIN.filter(function (f) { return f.t === 'r' && dentro(f.pag, I); }); R.pagos = FIN.filter(function (f) { return f.t === 'p' && dentro(f.pag, I); });
   R.caixa = CAIXA.filter(function (c) { return dentro(c.dt, I); });
   R.vReceb = c2(sum(R.receb, function (f) { return f.valor; })); R.vPagos = c2(sum(R.pagos, function (f) { return f.valor; }));
-  R.vEntr = c2(R.vReceb + sum(R.caixa, function (c) { return c.tipo === 'e' ? c.valor : 0; })); R.vSai = c2(R.vPagos + sum(R.caixa, function (c) { return c.tipo === 'e' ? 0 : c.valor; }));
+  R.vEntr = c2(R.vReceb + sum(R.caixa, function (c) { return c.tipo === 'e' ? c.valor : 0; })); R.vSai = c2(R.vPagos + sum(R.caixa, function (c) { return saiu(c) ? c.valor : 0; }));
   R.env = OS.filter(function (o) { return orcado(o) != null && dentro((o.seg && o.seg.envio) || o.entrada || o.cadastro, I); });
   R.apr = OS.filter(function (o) { return aprovado(o) != null && !recusada(o) && dentro(campo(o, 'aprovDt'), I); });
   return R;
@@ -144,7 +159,7 @@ function apurar(p) {
 function aReceber() {
   var l = [], sem = [];
   OS.filter(function (o) { return !recusada(o); }).forEach(function (o) {
-    if (entregue(o)) { var s = pendenteOS(o); if (s == null) sem.push(o); else if (s > 0) l.push({ o: o, v: s }); }
+    if (entregue(o) || faturado(o)) { var s = pendenteOS(o); if (s == null) sem.push(o); else if (s > 0) l.push({ o: o, v: s }); }
     else { var p = FIN.filter(function (f) { return f.t === 'r' && !f.pag && f.os === o.id; }), s2 = pendenteOS(o), t = sum(p, function (f) { return f.valor; }); if (t) l.push({ o: o, v: c2(s2 == null ? t : Math.min(t, s2)), prev: 1 }); }
   });
   FIN.forEach(function (f) { if (f.t === 'r' && !f.pag && !f.os) l.push({ f: f, v: f.valor }); });
@@ -152,25 +167,29 @@ function aReceber() {
 }
 function aPagar() { var l = FIN.filter(function (f) { return f.t === 'p' && !f.pag; }); return { l: l, v: c2(sum(l, function (f) { return f.valor; })), venc: l.filter(function (f) { return f.venc < HOJE; }) }; }
 function pendGerais() { // todas as pendências, sem depender do período
-  var l = OS.filter(function (o) { return entregue(o) && (!completo(o) || !o.entregue); }), a = OS.filter(function (o) { return !entregue(o) && !recusada(o) && !completo(o); });
+  var l = OS.filter(function (o) { return (faturado(o) && !completo(o)) || (entregue(o) && !o.entregue && !campo(o, 'fat')); }), a = OS.filter(function (o) { return !faturado(o) && !recusada(o) && !completo(o) && l.indexOf(o) < 0; });
   return { ent: l, and: a, conf: OS.filter(function (o) { return !recusada(o) && faltas(o).some(function (x) { return !x.bloq; }); }), semV: FIN.filter(function (f) { return f.semValor && !f.pag; }) };
 }
 
 /* ================= de onde vem cada número ================= */
 function linhaOS(o, v, sub) { return { v: v, t: 'OS ' + o.id + ' · ' + o.veiculo, s: (sub ? sub + ' · ' : '') + o.cliente, on: 'finIrOS(' + o.id + ')' }; }
 function linhaF(f) { return { v: f.valor, sem: f.semValor, t: f.desc, s: catF(f) + (f.parte && f.parte !== '—' ? ' · ' + f.parte : '') + ' · ' + (f.pag ? (f.t === 'r' ? 'recebido' : 'pago') + ' em ' + fd(f.pag) : 'vence em ' + fd(f.venc)), on: f.t === 'p' ? 'dlgDespesa(' + f.id + ')' : f.os ? 'finIrOS(' + f.os + ')' : 'dlgReceita(' + f.id + ')' }; }
-function linhaC(c) { return { v: c.valor, t: c.desc, s: fd(c.dt) }; }
+function linhaC(c) { return { v: c.valor, t: c.desc, s: fd(c.dt), on: c.id ? "dlgMovVer('" + c.id + "')" : null }; }
 function catF(f) { return f.t === 'p' ? catDe(f) : f.os ? 'OS ' + f.os : 'Receita avulsa'; }
 function fonte(k) {
   var R = apurar(), r = R.I.rot, perda = function (o) { return linhaOS(o, -custoRec(o), 'orçamento recusado: custo já gasto'); }, neg = function (l) { l.forEach(function (x) { x.v = -x.v; }); return l; };
   if (k.indexOf('cat:') === 0) { var c = k.slice(4); return { t: c + ' · ' + r, e: 'Despesas desta categoria, pelo mês de competência.', l: R.desp.filter(function (f) { return catDe(f) === c; }).map(linhaF) }; }
+  if (k.indexOf('pg:') === 0) { var q = k.slice(3), x = prazos()[q]; return { t: NOME_PRAZO[q], e: 'Contas em aberto, incluindo as já vencidas.', l: x.l.map(linhaF) }; }
+  if (k.indexOf('prev:') === 0) { var P = previsao(+k.slice(5)); return { t: 'Previsão para ' + P.n + ' dias', e: 'Saldo de hoje, mais o que há previsto a receber, menos o que vence (incluindo vencidas). É estimativa.', l: (P.saldo.v == null ? [] : [{ v: P.saldo.v, t: 'Dinheiro disponível hoje', s: P.saldo.inf ? 'saldo conferido' : 'calculado pelos lançamentos' }]).concat(P.rec.map(function (x) { return linhaPrev(x, 1); }), neg(P.pag.map(linhaF)), P.sal.map(function (x) { return { v: -x.v, t: 'Salário — ' + x.f.nome, s: nomeMes(x.m) + ', ainda não lançado' }; })) }; }
   switch (k) {
+    case 'afat': var AF = OS.filter(function (o) { return entregue(o) && !faturado(o); }); return { t: 'Entregues, a faturar', e: 'Veículos entregues que você marcou como ainda não faturados.', l: AF.map(function (o) { var y = linhaOS(o, receita(o) || 0); y.sem = receita(o) == null; return y; }) };
+    case 'adiant': return { t: 'Recebido antes de faturar', e: 'Dinheiro que já entrou de veículos ainda não faturados. Está no caixa, mas não no faturamento.', l: OS.filter(function (o) { return !recusada(o) && !faturado(o) && recebidoOS(o) > 0; }).map(function (o) { return linhaOS(o, recebidoOS(o)); }) };
     case 'env': return { t: 'Orçamentos enviados · ' + r, e: 'Valor total dos orçamentos, pela data de envio à seguradora ou de entrada do veículo. É proposta, não é faturamento.', l: R.env.map(function (o) { return linhaOS(o, orcado(o), recusada(o) ? 'recusado' : aprovado(o) != null ? 'aprovado' : 'sem aprovação registrada'); }) };
-    case 'apr': return { t: 'Orçamentos aprovados · ' + r, e: 'Valor aprovado, pela data da aprovação. Só vira faturamento quando o veículo é entregue.', l: R.apr.map(function (o) { return linhaOS(o, aprovado(o), 'aprovado em ' + fd(new Date(campo(o, 'aprovDt')))); }) };
-    case 'fat': return { t: 'Faturamento efetivo · ' + r, e: 'Receita dos veículos entregues no período (valor aprovado, sem as peças fornecidas pela seguradora) mais as receitas avulsas.', l: R.ent.map(function (o) { var x = linhaOS(o, receita(o) || 0, 'entregue em ' + fd(new Date(o.entregue))); x.sem = receita(o) == null; return x; }).concat(R.avulsas.map(linhaF)) };
-    case 'pecas': return { t: 'Peças compradas pela oficina · ' + r, e: 'Custo total de peças informado nos veículos entregues no período.', l: R.ent.map(function (o) { var x = linhaOS(o, custoPecasOS(o) || 0); x.sem = custoPecasOS(o) == null; return x; }) };
-    case 'outros': return { t: 'Outros custos diretos · ' + r, e: 'Guincho, terceiros e retrabalho dos veículos entregues no período.', l: R.ent.filter(outrosOS).map(function (o) { return linhaOS(o, outrosOS(o)); }).concat(R.perd.map(function (o) { return linhaOS(o, custoRec(o), 'recusado, já gasto'); })) };
-    case 'bruto': return { t: 'Lucro bruto · ' + r, e: 'Receita menos os custos diretos de cada veículo entregue. Veículos com informação faltando não entram na soma.', l: R.ent.map(function (o) { var x = linhaOS(o, lucroOS(o) || 0); x.sem = lucroOS(o) == null; return x; }).concat(R.avulsas.map(linhaF), R.perd.map(perda)) };
+    case 'apr': return { t: 'Orçamentos aprovados · ' + r, e: 'Valor aprovado, pela data da aprovação. Só vira faturamento quando o veículo é faturado.', l: R.apr.map(function (o) { return linhaOS(o, aprovado(o), 'aprovado em ' + fd(new Date(campo(o, 'aprovDt')))); }) };
+    case 'fat': return { t: 'Faturamento efetivo · ' + r, e: 'Receita dos veículos faturados no período (valor aprovado, sem as peças fornecidas pela seguradora) mais as receitas avulsas.', l: R.ent.map(function (o) { var x = linhaOS(o, receita(o) || 0, 'faturado em ' + fd(dataFat(o))); x.sem = receita(o) == null; return x; }).concat(R.avulsas.map(linhaF)) };
+    case 'pecas': return { t: 'Peças compradas pela oficina · ' + r, e: 'Custo total de peças informado nos veículos faturados no período.', l: R.ent.map(function (o) { var x = linhaOS(o, custoPecasOS(o) || 0); x.sem = custoPecasOS(o) == null; return x; }) };
+    case 'outros': return { t: 'Outros custos diretos · ' + r, e: 'Guincho, terceiros e retrabalho dos veículos faturados no período.', l: R.ent.filter(outrosOS).map(function (o) { return linhaOS(o, outrosOS(o)); }).concat(R.perd.map(function (o) { return linhaOS(o, custoRec(o), 'recusado, já gasto'); })) };
+    case 'bruto': return { t: 'Lucro bruto · ' + r, e: 'Receita menos os custos diretos de cada veículo faturado. Veículos com informação faltando não entram na soma.', l: R.ent.map(function (o) { var x = linhaOS(o, lucroOS(o) || 0); x.sem = lucroOS(o) == null; return x; }).concat(R.avulsas.map(linhaF), R.perd.map(perda)) };
     case 'fixas': return { t: 'Despesas fixas · ' + r, e: 'Pelo mês de competência, pagas ou não.', l: R.fixas.map(linhaF) };
     case 'vars': return { t: 'Despesas variáveis · ' + r, e: 'Pelo mês de competência, pagas ou não.', l: R.vars.map(linhaF) };
     case 'desp': return { t: 'Despesas da oficina · ' + r, e: 'Pelo mês de competência, pagas ou não. Contas ligadas a veículos não entram aqui: já estão no custo do veículo.', l: R.desp.map(linhaF) };
@@ -178,15 +197,15 @@ function fonte(k) {
     case 'receb': return { t: 'Recebido · ' + r, e: 'Dinheiro que entrou, pela data do recebimento.', l: R.receb.map(linhaF) };
     case 'pagos': return { t: 'Pago · ' + r, e: 'Dinheiro que saiu, pela data do pagamento. Inclui as contas de veículos.', l: R.pagos.map(linhaF) };
     case 'entr': return { t: 'Entradas · ' + r, e: 'Todo dinheiro que entrou no período.', l: R.receb.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo === 'e'; }).map(linhaC)) };
-    case 'sai': return { t: 'Saídas · ' + r, e: 'Todo dinheiro que saiu no período.', l: R.pagos.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo !== 'e'; }).map(linhaC)) };
+    case 'sai': return { t: 'Saídas · ' + r, e: 'Todo dinheiro que saiu no período.', l: R.pagos.map(linhaF).concat(R.caixa.filter(saiu).map(linhaC)) };
     case 'vence': return { t: 'Ainda vence · ' + r, e: 'Contas com vencimento no período que não foram pagas.', l: aPagar().l.filter(function (f) { return dentro(f.venc, R.I); }).map(linhaF) };
-    case 'saldo': return { t: 'Resultado de caixa · ' + r, e: 'Entradas menos saídas de dinheiro no período.' + (R.caixa.length ? ' Os movimentos lançados direto no caixa, na versão anterior, entram aqui, mas não no lucro: o sistema não sabe se eram despesa, aporte ou retirada.' : ''), l: R.receb.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo === 'e'; }).map(linhaC), neg(R.pagos.map(linhaF)), neg(R.caixa.filter(function (c) { return c.tipo !== 'e'; }).map(linhaC))) };
-    case 'areceber': var A = aReceber(); return { t: 'Contas a receber hoje', e: 'Saldo dos veículos já entregues, parcelas previstas e receitas avulsas em aberto.', l: A.l.map(function (x) { return x.o ? linhaOS(x.o, x.v, x.prev ? 'parcela prevista, veículo na oficina' : 'entregue em ' + fd(x.o.entregue && new Date(x.o.entregue))) : linhaF(x.f); }).concat(A.sem.map(function (o) { var x = linhaOS(o, 0, 'entregue'); x.sem = 1; return x; })) };
+    case 'saldo': return { t: 'Resultado de caixa · ' + r, e: 'Entradas menos saídas de dinheiro no período.' + (R.caixa.length ? ' Aportes, retiradas, devoluções e movimentos antigos do caixa entram aqui, mas não no faturamento nem no lucro.' : ''), l: R.receb.map(linhaF).concat(R.caixa.filter(function (c) { return c.tipo === 'e'; }).map(linhaC), neg(R.pagos.map(linhaF)), neg(R.caixa.filter(saiu).map(linhaC))) };
+    case 'areceber': var A = aReceber(); return { t: 'Contas a receber hoje', e: 'Saldo dos veículos entregues ou faturados, parcelas previstas e receitas avulsas em aberto.', l: A.l.map(function (x) { return x.o ? linhaOS(x.o, x.v, x.prev ? 'parcela prevista, veículo na oficina' : faturado(x.o) ? 'faturado em ' + fd(dataFat(x.o)) : 'entregue, ainda não faturado') : linhaF(x.f); }).concat(A.sem.map(function (o) { var x = linhaOS(o, 0, 'entregue'); x.sem = 1; return x; })) };
     case 'apagar': return { t: 'Contas a pagar hoje', e: 'Tudo que ainda não foi pago, de qualquer mês.', l: aPagar().l.slice().sort(function (a, b) { return a.venc - b.venc; }).map(linhaF) };
     case 'pend': return { t: 'O que falta para apurar · ' + r, e: 'Complete estas informações para o lucro ser calculado. Nada é preenchido automaticamente.', l: [], pend: R.pend };
   }
 }
-function subSaldo(R) { var x = c2(R.vEntr - R.vReceb - (R.vSai - R.vPagos)); return R.caixa.length ? 'recebidos − pagos ' + (x < 0 ? '− ' : '+ ') + brl(Math.abs(x)) + ' lançados direto no caixa' : 'entradas − saídas'; }
+function subSaldo(R) { var x = c2(R.vEntr - R.vReceb - (R.vSai - R.vPagos)); return x ? 'recebidos − pagos ' + (x < 0 ? '− ' : '+ ') + brl(Math.abs(x)) + ' de aportes, retiradas e caixa' : 'entradas − saídas'; }
 window.finFonte = function (k) {
   var F = fonte(k); if (!F) return;
   var tot = sum(F.l, function (x) { return x.v; });
@@ -226,9 +245,9 @@ function avisoPend(R) { return R.pend.length ? '<div class="al warn go" role="bu
 window.finPainel = function () {
   var R = apurar(), A = aReceber(), P = aPagar(), so = function (v) { return 'até agora ' + brl(v); };
   var h = '<h2 class="sec" id="secFin">Financeiro</h2>' + filtroPer() + avisoPend(R) + (R.futuras.length ? N.nota('Meses que ainda não chegaram ficam de fora: ' + brl(sum(R.futuras, function (f) { return f.valor; })) + ' em despesas futuras.') : '') + (R.I.quebrado ? N.nota('O período corta um mês ao meio: nesse mês entram só as despesas com vencimento dentro das datas escolhidas.') : '');
-  h += '<h3 class="fgr">Resultado <small>competência: conta na entrega do veículo</small></h3><div class="kpis">' +
-    fk('Faturamento efetivo', brl(R.fat), '', plural(R.ent.length, 'veículo entregue', 'veículos entregues') + (R.avulsas.length ? ' + ' + plural(R.avulsas.length, 'avulsa', 'avulsas') : '') + (R.semReceita.length ? ' · ' + R.semReceita.length + ' sem valor' : ''), 'fat') +
-    fk('Peças compradas pela oficina', brl(R.pecas), 'mut', 'custo dos veículos entregues', 'pecas') + fk('Outros custos diretos', brl(R.outros), 'mut', 'guincho, terceiros, retrabalho', 'outros') +
+  h += '<h3 class="fgr">Resultado <small>competência: conta no faturamento (por padrão, na entrega)</small></h3><div class="kpis">' +
+    fk('Faturamento efetivo', brl(R.fat), '', plural(R.ent.length, 'veículo faturado', 'veículos faturados') + (R.avulsas.length ? ' + ' + plural(R.avulsas.length, 'avulsa', 'avulsas') : '') + (R.semReceita.length ? ' · ' + R.semReceita.length + ' sem valor' : ''), 'fat') +
+    fk('Peças compradas pela oficina', brl(R.pecas), 'mut', 'custo dos veículos faturados', 'pecas') + fk('Outros custos diretos', brl(R.outros), 'mut', 'guincho, terceiros, retrabalho', 'outros') +
     fk('Lucro bruto', R.brutoOk ? brl(R.bruto) : 'A apurar', R.brutoOk ? (R.bruto >= 0 ? 'ok' : 'bad') : 'warn', R.brutoOk ? (R.margemB == null ? 'receita − custos diretos' : 'margem bruta ' + pct(R.margemB)) : R.completos.length + ' de ' + R.ent.length + ' veículos · ' + so(R.bruto), 'bruto') +
     fk('Despesas fixas', brl(sum(R.fixas, function (f) { return f.valor; })), 'mut', plural(R.fixas.length, 'lançamento', 'lançamentos'), 'fixas') + fk('Despesas variáveis', brl(sum(R.vars, function (f) { return f.valor; })), 'mut', 'inclui impostos', 'vars') +
     fk('Lucro líquido estimado', R.ok ? brl(R.liq) : 'A apurar', R.ok ? (R.liq >= 0 ? 'ok' : 'bad') : 'warn', R.ok ? 'lucro bruto − despesas' : so(R.liq), 'liq') +
@@ -236,7 +255,8 @@ window.finPainel = function () {
   h += '<h3 class="fgr">Caixa <small>conta na data do pagamento</small></h3><div class="kpis">' + fk('Valores recebidos', brl(R.vReceb), 'ok', plural(R.receb.length, 'recebimento', 'recebimentos'), 'receb') + fk('Valores pagos', brl(R.vPagos), 'mut', plural(R.pagos.length, 'pagamento', 'pagamentos'), 'pagos') +
     fk('Resultado de caixa', brl(R.vEntr - R.vSai), R.vEntr >= R.vSai ? 'ok' : 'bad', subSaldo(R), 'saldo') + '</div>';
   h += '<h3 class="fgr">Orçamentos e contas em aberto</h3><div class="kpis">' + fk('Orçamentos enviados', brl(sum(R.env, orcado)), '', plural(R.env.length, 'orçamento', 'orçamentos') + ' no período', 'env') + fk('Orçamentos aprovados', brl(sum(R.apr, aprovado)), '', plural(R.apr.length, 'aprovado', 'aprovados') + ' no período', 'apr') +
-    fk('Contas a receber', brl(A.v), '', 'hoje' + (A.sem.length ? ' · ' + A.sem.length + ' sem valor' : ''), 'areceber') + fk('Contas a pagar', brl(P.v), P.venc.length ? 'bad' : 'warn', P.venc.length ? plural(P.venc.length, 'vencida', 'vencidas') : 'nenhuma vencida', 'apagar') + '</div>';
+    fk('Contas a receber', brl(A.v), '', 'hoje' + (A.sem.length ? ' · ' + A.sem.length + ' sem valor' : ''), 'areceber') + fk('Contas a pagar', brl(P.v), P.venc.length ? 'bad' : 'warn', P.venc.length ? plural(P.venc.length, 'vencida', 'vencidas') : 'nenhuma vencida', 'apagar') +
+    fk('Entregues, a faturar', brl(sum(OS.filter(function (o) { return entregue(o) && !faturado(o); }), receita)), 'warn', 'ver veículos', 'afat') + fk('Recebido antes de faturar', brl(sum(OS.filter(function (o) { return !recusada(o) && !faturado(o); }), recebidoOS)), 'mut', 'no caixa, ainda não é faturamento', 'adiant') + '</div>' + blocoPrevisao();
   var ms = mesesGrafico(), rs = ms.map(function (m) { return apurar({ t: 'mes', m: m }); });
   var s1 = [{ l: 'Faturamento', c: 'c1', v: rs.map(function (r) { return r.fat; }) }, { l: 'Despesas', c: 'c2', v: rs.map(function (r) { return r.vDesp; }) }, { l: 'Lucro líquido', c: 'c3', v: rs.map(function (r) { return r.ok ? r.liq : null; }) }];
   var s2 = [{ l: 'Entradas', c: 'c1', v: rs.map(function (r) { return r.vEntr; }) }, { l: 'Saídas', c: 'c2', v: rs.map(function (r) { return r.vSai; }) }];
@@ -251,7 +271,7 @@ function porSeg(l) {
   return Object.keys(g).map(function (k) { return Object.assign({ k: k }, g[k]); }).sort(function (a, b) { return b.l - a.l; });
 }
 function porSegHtml(l) {
-  var g = porSeg(l); if (!g.length) return N.vazio('Nenhum veículo entregue neste período.');
+  var g = porSeg(l); if (!g.length) return N.vazio('Nenhum veículo faturado neste período.');
   return '<div class="tw cel"><table><thead><tr><th>Origem</th><th class="n">Veículos</th><th class="n">Receita</th><th class="n">Lucro bruto</th><th class="n">Margem</th></tr></thead><tbody>' + g.map(function (x) { return '<tr><td data-l="Origem"><b>' + esc(x.k) + '</b></td><td class="n" data-l="Veículos">' + x.n + '</td><td class="n" data-l="Receita">' + brl(x.r) + '</td><td class="n" data-l="Lucro bruto">' + (x.ok ? '<b>' + brl(x.l) + '</b>' : 'a apurar') + (x.ok && x.ok < x.n ? '<br><small class="mu">' + x.ok + ' de ' + x.n + '</small>' : '') + '</td><td class="n" data-l="Margem">' + (x.ok && x.rl ? pct(x.l / x.rl * 100) : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
 }
 
@@ -260,20 +280,21 @@ var lucroTodos = false;
 window.finLucroTodos = function (v) { lucroTodos = v; render(); };
 function lin(v) { return v == null ? '<span class="b warn">falta</span>' : brl(v); }
 PG.fin = function () {
-  if (['resumo', 'veic', 'rec', 'fluxo', 'lucro', 'pend'].indexOf(finTab) < 0) finTab = 'resumo';
+  if (['resumo', 'veic', 'rec', 'fluxo', 'lucro', 'pend', 'prev'].indexOf(finTab) < 0) finTab = 'resumo';
   var G = pendGerais(), np = G.ent.length + G.semV.length + G.conf.length;
-  var h = head('Financeiro', 'Orçamentos, faturamento, recebimentos e lucro da oficina.', '<button class="btn" onclick="dlgReceita()">+ Receita avulsa</button><button class="btn p" onclick="dlgDespesa()">+ Despesa</button>');
-  h += '<div class="tabs">' + [['resumo', 'Resumo'], ['veic', 'Orçamentos'], ['rec', 'A receber'], ['fluxo', 'Fluxo de caixa'], ['lucro', 'Rentabilidade'], ['pend', 'Pendências' + (np ? ' <span class="b warn">' + np + '</span>' : '')]].map(function (t) { return '<button class="' + (finTab === t[0] ? 'on' : '') + '" onclick="finTab=\'' + t[0] + '\';render()">' + t[1] + '</button>'; }).join('') + '</div>';
+  var h = head('Financeiro', 'Orçamentos, faturamento, recebimentos e lucro da oficina.', '<button class="btn" onclick="dlgMov()">Dono e transferências</button><button class="btn" onclick="dlgReceita()">+ Receita avulsa</button><button class="btn p" onclick="dlgDespesa()">+ Despesa</button>');
+  h += '<div class="tabs">' + [['resumo', 'Resumo'], ['veic', 'Orçamentos'], ['rec', 'A receber'], ['fluxo', 'Fluxo de caixa'], ['prev', 'Previsão'], ['lucro', 'Rentabilidade'], ['pend', 'Pendências' + (np ? ' <span class="b warn">' + np + '</span>' : '')]].map(function (t) { return '<button class="' + (finTab === t[0] ? 'on' : '') + '" onclick="finTab=\'' + t[0] + '\';render()">' + t[1] + '</button>'; }).join('') + '</div>';
   if (finTab === 'resumo') return h + finPainel();
+  if (finTab === 'prev') return h + '<h3 class="fgr">Contas a pagar</h3>' + cartoesPrazo() + blocoPrevisao() + N.nota('Toque em cada valor para ver a lista. Recebimentos atrasados ou sem data não entram na previsão.');
   if (finTab === 'veic') {
     var l = OS.slice().sort(function (a, b) { return b.id - a.id; });
-    return h + '<div class="tw cel"><table><thead><tr><th>Veículo</th><th>Situação</th><th class="n">Orçado</th><th class="n">Aprovado</th><th class="n">Receita da oficina</th><th class="n">Recebido</th><th class="n">Pendente</th><th></th></tr></thead><tbody>' + (l.length ? l.map(function (o) {
-      return '<tr><td data-l="Veículo"><a href="#" onclick="openOS(' + o.id + ');return false"><b>OS ' + o.id + '</b> · ' + esc(o.veiculo) + '</a><br><span class="sm mu">' + esc(o.cliente) + ' · ' + esc(o.origem) + '</span></td><td data-l="Situação">' + etB(o) + '</td><td class="n" data-l="Orçado">' + (recusada(o) && orcado(o) == null ? '—' : lin(orcado(o))) + '</td><td class="n" data-l="Aprovado">' + (recusada(o) ? '—' : lin(aprovado(o))) + '</td><td class="n" data-l="Receita">' + (recusada(o) ? '—' : lin(receita(o))) + '</td><td class="n" data-l="Recebido">' + brl(recebidoOS(o)) + '</td><td class="n" data-l="Pendente">' + (recusada(o) || pendenteOS(o) == null ? '—' : brl(pendenteOS(o))) + '</td><td><button class="btn sm" onclick="dlgOrc(' + o.id + ')">Valores</button></td></tr>'; }).join('') : '<tr><td colspan="8" class="empty">Nenhum veículo cadastrado.</td></tr>') + '</tbody></table></div>';
+    return h + '<div class="tw cel"><table><thead><tr><th>Veículo</th><th>Pátio</th><th>Financeiro</th><th class="n">Orçado</th><th class="n">Aprovado</th><th class="n">Receita da oficina</th><th class="n">Recebido</th><th class="n">Pendente</th><th></th></tr></thead><tbody>' + (l.length ? l.map(function (o) {
+      return '<tr><td data-l="Veículo"><a href="#" onclick="openOS(' + o.id + ');return false"><b>OS ' + o.id + '</b> · ' + esc(o.veiculo) + '</a><br><span class="sm mu">' + esc(o.cliente) + ' · ' + esc(o.origem) + '</span></td><td data-l="Pátio">' + etB(o) + '</td><td data-l="Financeiro">' + bFin(o) + '</td><td class="n" data-l="Orçado">' + (recusada(o) && orcado(o) == null ? '—' : lin(orcado(o))) + '</td><td class="n" data-l="Aprovado">' + (recusada(o) ? '—' : lin(aprovado(o))) + '</td><td class="n" data-l="Receita">' + (recusada(o) ? '—' : lin(receita(o))) + '</td><td class="n" data-l="Recebido">' + brl(recebidoOS(o)) + '</td><td class="n" data-l="Pendente">' + (recusada(o) || pendenteOS(o) == null ? '—' : brl(pendenteOS(o))) + '</td><td><button class="btn sm" onclick="dlgOrc(' + o.id + ')">Valores</button></td></tr>'; }).join('') : '<tr><td colspan="8" class="empty">Nenhum veículo cadastrado.</td></tr>') + '</tbody></table></div>';
   }
   if (finTab === 'rec') {
-    var A = aReceber(), andam = OS.filter(function (o) { return !recusada(o) && !entregue(o) && pendenteOS(o) > 0; });
-    h += '<div class="kpis">' + fk('Contas a receber hoje', brl(A.v), '', plural(A.l.length, 'registro', 'registros'), 'areceber') + '</div><div class="grid g2"><div class="card"><h2>A receber</h2>' + (A.l.length ? '<div class="flista">' + A.l.map(function (x) { var y = x.o ? linhaOS(x.o, x.v, x.prev ? 'parcela prevista' : 'entregue') : linhaF(x.f); return '<div class="fl"><span><b>' + esc(y.t) + '</b><small>' + esc(y.s) + '</small></span><span class="fv">' + brl(x.v) + '</span><button class="btn sm ok" onclick="' + (x.o ? 'dlgReceb(' + x.o.id + ')' : 'dlgPagar(' + x.f.id + ')') + '">Receber</button></div>'; }).join('') + '</div>' : N.vazio('Nada a receber no momento.')) + '</div>';
-    h += '<div class="card"><h2>Aprovado, ainda não entregue</h2><p class="sm mu">Vira conta a receber na entrega do veículo. Pode receber adiantado.</p>' + (andam.length ? '<div class="flista">' + andam.map(function (o) { return '<div class="fl"><span><b>OS ' + o.id + ' · ' + esc(o.veiculo) + '</b><small>' + esc(o.origem) + ' · ' + esc(nomeEtapa(o)) + '</small></span><span class="fv">' + brl(pendenteOS(o)) + '</span><button class="btn sm" onclick="dlgReceb(' + o.id + ')">Receber</button></div>'; }).join('') + '</div>' : N.vazio('Nenhum.')) + '</div></div>';
+    var A = aReceber(), andam = OS.filter(function (o) { return !recusada(o) && !entregue(o) && !faturado(o) && pendenteOS(o) > 0; });
+    h += '<div class="kpis">' + fk('Contas a receber hoje', brl(A.v), '', plural(A.l.length, 'registro', 'registros'), 'areceber') + '</div><div class="grid g2"><div class="card"><h2>A receber</h2>' + (A.l.length ? '<div class="flista">' + A.l.map(function (x) { var y = x.o ? linhaOS(x.o, x.v, x.prev ? 'parcela prevista' : faturado(x.o) ? 'faturado' : 'entregue, a faturar') : linhaF(x.f); return '<div class="fl"><span><b>' + esc(y.t) + '</b><small>' + esc(y.s) + '</small></span><span class="fv">' + brl(x.v) + '</span><button class="btn sm ok" onclick="' + (x.o ? 'dlgReceb(' + x.o.id + ')' : 'dlgPagar(' + x.f.id + ')') + '">Receber</button></div>'; }).join('') + '</div>' : N.vazio('Nada a receber no momento.')) + '</div>';
+    h += '<div class="card"><h2>Aprovado, ainda não entregue nem faturado</h2><p class="sm mu">Vira conta a receber na entrega ou no faturamento. Pode receber adiantado.</p>' + (andam.length ? '<div class="flista">' + andam.map(function (o) { return '<div class="fl"><span><b>OS ' + o.id + ' · ' + esc(o.veiculo) + '</b><small>' + esc(o.origem) + ' · ' + esc(nomeEtapa(o)) + '</small></span><span class="fv">' + brl(pendenteOS(o)) + '</span><button class="btn sm" onclick="dlgReceb(' + o.id + ')">Receber</button></div>'; }).join('') + '</div>' : N.vazio('Nenhum.')) + '</div></div>';
     var rc = FIN.filter(function (f) { return f.t === 'r' && f.pag; }).sort(function (a, b) { return b.pag - a.pag; }).slice(0, 60);
     return h + '<div class="card mt"><h2>Últimos recebimentos</h2>' + (rc.length ? '<div class="flista">' + rc.map(function (f) { var y = linhaF(f); return '<div class="fl"><span><b>' + esc(y.t) + '</b><small>' + esc((f.parte ? f.parte + ' · ' : '') + fd(f.pag) + ' · ' + (f.forma || '')) + '</small></span><span class="fv">' + brl(f.valor) + '</span><button class="btn sm" onclick="dlgReceita(' + f.id + ')">Abrir</button></div>'; }).join('') + '</div>' : N.vazio('Nenhum recebimento registrado.')) + '</div>';
   }
@@ -289,7 +310,7 @@ PG.fin = function () {
     h += '<div class="card"><h2>Por seguradora</h2>' + porSegHtml(L) + '</div><div class="card mt"><h2>Por veículo</h2>' + lucroTabela(L) + '</div>';
     return h + N.nota('Lucro do veículo = receita − peças compradas − outros custos diretos. Salários, aluguel e impostos são da oficina inteira e aparecem no lucro líquido, não aqui.');
   }
-  h += '<div class="grid g2"><div class="card"><h2>Veículos entregues com informação faltando</h2>' + (G.ent.length ? cartaoPend(G.ent) : N.vazio('Nenhum. Todos os entregues estão completos.')) + '</div><div class="card"><h2>Na oficina</h2><p class="sm mu">Não atrapalham o lucro atual; complete até a entrega.</p>' + (G.and.length ? cartaoPend(G.and) : N.vazio('Nenhum.')) + '</div>';
+  h += '<div class="grid g2"><div class="card"><h2>Faturados com informação faltando</h2>' + (G.ent.length ? cartaoPend(G.ent) : N.vazio('Nenhum. Todos os faturados estão completos.')) + '</div><div class="card"><h2>Ainda não faturados</h2><p class="sm mu">Não atrapalham o lucro atual; complete até faturar.</p>' + (G.and.length ? cartaoPend(G.and) : N.vazio('Nenhum.')) + '</div>';
   if (G.conf.length) h += '<div class="card"><h2>Conferir</h2>' + G.conf.map(function (o) { return '<div class="fl"><span><b>OS ' + o.id + ' · ' + esc(o.veiculo) + '</b><small>' + esc(faltas(o).filter(function (x) { return !x.bloq; }).map(function (x) { return x.t; }).join('; ')) + '</small></span><button class="btn sm" onclick="dlgOrc(' + o.id + ')">Abrir</button></div>'; }).join('') + '</div>';
   if (G.semV.length) h += '<div class="card"><h2>Despesas sem valor</h2>' + G.semV.map(function (f) { return '<div class="fl"><span><b>' + esc(f.desc) + '</b><small>' + nomeMes(compDe(f)) + '</small></span><button class="btn sm" onclick="dlgDespesa(' + f.id + ')">Informar</button></div>'; }).join('') + '</div>';
   return h + '</div>';
@@ -299,7 +320,7 @@ function cartaoPend(l) {
     return '<div class="fl col"><span><b>OS ' + o.id + ' · ' + esc(o.veiculo) + '</b><small>' + esc(faltas(o).filter(function (x) { return x.bloq; }).map(function (x) { return x.t; }).join('; ') || 'sem data de entrega registrada') + '</small></span><span class="row" style="gap:6px">' + (ig ? '<button class="btn sm" onclick="finAprovar(' + o.id + ')">Aprovado = ' + brl(orcado(o)) + '</button>' : '') + (custoPecasOS(o) == null && !sugestaoPecas(o) ? '<button class="btn sm" onclick="finSemPecas(' + o.id + ')">Não comprei peças</button>' : '') + '<button class="btn sm p" onclick="dlgOrc(' + o.id + ')">Preencher</button></span></div>'; }).join('') + '</div>';
 }
 function movs() {
-  var m = CAIXA.map(function (c) { return { dt: new Date(c.dt), desc: c.desc, v: c.tipo === 'e' ? c.valor : -c.valor }; });
+  var m = CAIXA.map(function (c) { return { dt: new Date(c.dt), desc: c.tipo === 't' ? c.desc + ' (' + brl(c.valor) + ', não muda o total)' : c.desc, v: c.tipo === 'e' ? c.valor : saiu(c) ? -c.valor : 0 }; });
   FIN.forEach(function (f) { if (f.pag) m.push({ dt: new Date(f.pag), desc: f.desc + (f.parte && f.parte !== '—' ? ' · ' + f.parte : ''), v: f.t === 'r' ? f.valor : -f.valor }); });
   return m.sort(function (a, b) { return a.dt - b.dt; });
 }
@@ -321,7 +342,7 @@ window.camposOrc = function (o) {
     campoV('oc_pven', 'Peças da oficina: valor cobrado (R$)', g('pecasVenda'), 'Quanto do aprovado é de peças vendidas pela oficina.') +
     campoV('oc_pcus', 'Peças da oficina: custo da compra (R$)', g('custoPecas'), (sug ? '<a href="#" onclick="$(\'oc_pcus\').value=\'' + txtV(sug) + '\';orcConta();return false">Usar ' + brl(sug) + ' já registrado</a> · ' : '') + '<a href="#" onclick="$(\'oc_pcus\').value=\'0,00\';orcConta();return false">Não comprei peças</a>') +
     campoV('oc_out', 'Outros custos diretos (R$)', o ? (g('outros') != null ? g('outros') : custosLeg(o) || null) : null, 'Guincho, serviço de terceiro. Só se houver.') +
-    campoV('oc_rec', 'Valor recebido até hoje (R$)', o && recebidoOS(o) ? recebidoOS(o) : null) + '<label class="f" id="oc_rdtw" hidden>Data do recebimento<input type="date" id="oc_rdt" value="' + isoD(HOJE) + '"></label>' + (o && entregue(o) && !o.entregue ? fld('Data da entrega', '<input type="date" id="oc_ent"><small class="dica">Sem esta data o veículo não entra em nenhum mês.</small>') : '') + '</div></details>' +
+    campoV('oc_rec', 'Valor recebido até hoje (R$)', o && recebidoOS(o) ? recebidoOS(o) : null) + '<label class="f" id="oc_rdtw" hidden>Data do recebimento<input type="date" id="oc_rdt" value="' + isoD(HOJE) + '"></label>' + (o ? '<label class="f">Faturamento<select id="oc_fat" onchange="$(\'oc_fatdw\').hidden=this.value!==\'data\'"><option value="">Na entrega (automático)</option><option value="data"' + (g('fat') === 'data' ? ' selected' : '') + '>Faturei em outra data</option><option value="nao"' + (g('fat') === 'nao' ? ' selected' : '') + '>Ainda não faturar</option></select></label><label class="f" id="oc_fatdw"' + (g('fat') === 'data' ? '' : ' hidden') + '>Data do faturamento<input type="date" id="oc_fatdt" value="' + isoD(g('fatDt') || HOJE) + '"></label>' + '<label class="f">Previsão para receber o que falta<input type="date" id="oc_prev" value="' + (g('prevRec') ? isoD(g('prevRec')) : '') + '"><small class="dica">Opcional. Entra na previsão de saldo.</small></label>' : '') + (o && entregue(o) && !o.entregue ? fld('Data da entrega', '<input type="date" id="oc_ent"><small class="dica">Sem esta data o veículo não entra em nenhum mês.</small>') : '') + '</div></details>' +
     '<div class="calc orcres" id="orcRes" aria-live="polite"></div></div>';
 };
 window.orcOrigem = function (v) { document.querySelectorAll('.orc .so-seg').forEach(function (e) { e.hidden = v === 'Particular'; }); orcConta(); };
@@ -342,17 +363,19 @@ window.lerOrc = function (o) { // valida; devolve null se algo estiver errado
   var erro = v.segIncl === 'sim' && v.aprovado != null && v.pecasSeg > v.aprovado ? 'As peças da seguradora são maiores que o valor aprovado' : v.franquia > 0 && v.aprovado != null && v.franquia > v.aprovado ? 'A franquia é maior que o valor aprovado' : v.pecasVenda > 0 && v.aprovado != null && v.pecasVenda > v.aprovado ? 'O valor cobrado das peças é maior que o aprovado' : '';
   if (!erro && o && (v.recebido || 0) < recebidoOS(o) - 0.009) erro = 'Para diminuir o recebido, abra o recebimento em Financeiro → A receber e exclua';
   if (!erro && $('oc_rdt') && parseD(val('oc_rdt')) > HOJE) erro = 'A data do recebimento não pode ser no futuro';
+  if ($('oc_fat')) { v.fat = val('oc_fat') || null; v.fatDt = v.fat === 'data' ? parseD(val('oc_fatdt')) : null; v.prevRec = parseD(val('oc_prev')) || null; if (!erro && v.fat === 'data' && (!v.fatDt || v.fatDt > HOJE)) erro = 'Informe uma data de faturamento até hoje'; }
   v.entrega = parseD(val('oc_ent')); if (!erro && v.entrega > HOJE) erro = 'A entrega não pode ser no futuro';
   if (erro) { toast(erro, 1); return null; } v.recDt = parseD(val('oc_rdt')) || new Date(HOJE); return v;
 };
 window.gravarOrc = function (o, v) {
-  var b = base(), f = b.os[o.id], novo = !f; if (novo && ['orcado', 'aprovado', 'pecasSeg', 'franquia', 'pecasVenda', 'custoPecas', 'outros'].every(function (k) { return v[k] == null; }) && !v.recebido && !v.entrega) return;
+  var b = base(), f = b.os[o.id], novo = !f; if (novo && ['orcado', 'aprovado', 'pecasSeg', 'franquia', 'pecasVenda', 'custoPecas', 'outros'].every(function (k) { return v[k] == null; }) && !v.recebido && !v.entrega && !v.fat && !v.prevRec) return;
   f = b.os[o.id] = f || {};
   var antes = JSON.stringify(f), eraApr = f.aprovado;
   var legado = custosLeg(o);
   if (f.custoPecas !== v.custoPecas) delete f.custoPecasAuto; if (f.outros !== v.outros) delete f.outrosAuto;
   ['orcado', 'aprovado', 'pecasSeg', 'segIncl', 'franquia', 'pecasVenda', 'custoPecas'].forEach(function (k) { f[k] = v[k]; });
   if (f.outros != null || v.outros !== (legado || null)) f.outros = v.outros == null && legado ? 0 : v.outros;
+  if ('fat' in v) ['fat', 'fatDt', 'prevRec'].forEach(function (k) { if (v[k]) f[k] = v[k]; else delete f[k]; });
   if (v.aprovado == null) f.aprovDt = null; else if (eraApr == null || !f.aprovDt) f.aprovDt = (o.seg && o.seg.autorizacao) || new Date(HOJE);
   o.cobrado = v.aprovado != null ? v.aprovado : v.orcado || 0; // campo antigo, lido por telas e versões anteriores
   if (antes !== JSON.stringify(f)) { o.hist.push({ dt: new Date(), quem: quem(), txt: 'Valores do orçamento atualizados' }); logA('💰', 'Valores da OS ' + o.id + ' atualizados'); }
@@ -370,6 +393,8 @@ window.fichaFin = function (o) {
   var l = lucroOS(o), r = receita(o), fl = faltas(o), lan = FIN.filter(function (f) { return f.os === o.id; }), fr = campo(o, 'franquia'), ps = campo(o, 'pecasSeg'), ln = function (t, v, c) { return '<div' + (c ? ' class="' + c + '"' : '') + '><span>' + t + '</span><span>' + v + '</span></div>'; }, na = 'não informado';
   var h = '<div class="card mt" id="fichaFin"><h2>Ficha financeira <span class="row"><button class="btn sm p" onclick="dlgOrc(' + o.id + ')">Editar valores</button><button class="btn sm ok" onclick="dlgReceb(' + o.id + ')">+ Recebimento</button><button class="btn sm" onclick="dlgDespesa(0,{os:' + o.id + '})">+ Conta deste veículo</button></span></h2>';
   h += '<div class="sum3"><div><small>Receita da oficina</small><b>' + (r == null ? 'a definir' : brl(r)) + '</b></div><div><small>Recebido</small><b style="color:var(--ok)">' + brl(recebidoOS(o)) + '</b></div><div><small>Pendente</small><b style="color:var(--warn)">' + (pendenteOS(o) == null ? '—' : brl(pendenteOS(o))) + '</b></div></div>';
+  var df = dataFat(o), modo = campo(o, 'fat');
+  if (!recusada(o)) h += '<p class="sm" style="margin:8px 0">Situação financeira: ' + bFin(o) + ' · ' + (df ? 'faturado em <b>' + fd(df) + '</b>' + (modo ? '' : ' (na entrega)') : modo === 'nao' ? 'marcado como ainda não faturado' : 'fatura na entrega') + (!df && aprovado(o) != null ? ' <button class="btn sm" onclick="finFaturar(' + o.id + ')">Faturar hoje</button>' : '') + ' <button class="btn sm" onclick="dlgCompl(' + o.id + ')">+ Complemento</button></p>' + compHtml(o);
   if (fl.length && !recusada(o)) h += '<div class="al warn go" role="button" tabindex="0" onclick="dlgOrc(' + o.id + ')"><span>' + (completo(o) ? 'Conferir: ' : '<b>Lucro a apurar.</b> ') + esc(fl.map(function (x) { return x.t; }).join('; ')) + '.</span></div>';
   h += '<div class="grid g2"><div><h3>Cálculo do lucro</h3><div class="calc">' + ln('Orçamento enviado', orcado(o) == null ? na : brl(orcado(o))) + ln('Valor aprovado', aprovado(o) == null ? na : brl(aprovado(o))) + (ps > 0 ? ln('− Peças fornecidas pela seguradora', campo(o, 'segIncl') === 'sim' ? brl(ps) : campo(o, 'segIncl') === 'nao' ? 'à parte (' + brl(ps) + ')' : 'conferir (' + brl(ps) + ')') : '') + ln('<b>= Receita da oficina</b>', '<b>' + (r == null ? 'a definir' : brl(r)) + '</b>') +
     ln('− Custo das peças compradas', custoPecasOS(o) == null ? na : brl(custoPecasOS(o))) + ln('− Outros custos diretos', brl(outrosOS(o))) + ln('= Lucro bruto do veículo', l == null ? 'a apurar' : brl(l), 'tot') + (l != null && r > 0 ? ln('Margem', pct(margemDe(l, r))) : '') + '</div>' +
@@ -377,6 +402,81 @@ window.fichaFin = function (o) {
   h += '<div><h3>Recebimentos e contas ligadas</h3>' + (lan.length ? '<div class="flista">' + lan.map(function (f) { return '<button type="button" onclick="' + (f.t === 'r' ? 'dlgReceita(' : 'dlgDespesa(') + f.id + ')"><span><b>' + (f.t === 'r' ? 'Entrada: ' : 'Conta: ') + esc(f.desc) + '</b><small>' + esc(f.parte || '') + ' · ' + (f.pag ? fd(f.pag) : 'vence ' + fd(f.venc)) + '</small></span><span class="fv">' + brl(f.valor) + ' ' + situB(f) + '</span></button>'; }).join('') + '</div>' : N.vazio('Sem lançamentos.')) + '</div></div></div>';
   return h;
 };
+
+window.finFaturar = function (id) { var o = getOS(id), b = base(); if (!confirm('Contar a OS ' + id + ' como faturada hoje (' + fd(HOJE) + ')?')) return; b.os[id] = Object.assign({ orcado: orcado(o) }, b.os[id], { fat: 'data', fatDt: new Date(HOJE) }); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Faturado em ' + fd(HOJE) }); refresh(); toast('Faturado'); };
+function compHtml(o) { var l = (fo(o) || {}).compl || []; return l.length ? '<div class="flista">' + l.map(function (c, i) { return '<div class="fl"><span><b>Complemento: ' + esc(c.desc || 'sem descrição') + '</b><small>' + fd(new Date(c.dt)) + ' · ' + (c.apr ? 'aprovado' : 'aguardando aprovação') + '</small></span><span class="fv">' + brl(c.v) + '</span>' + (c.apr ? '' : '<button class="btn sm" onclick="aprovarCompl(' + o.id + ',' + i + ')">Aprovar</button>') + '</div>'; }).join('') + '</div>' : ''; }
+window.dlgCompl = function (id) {
+  var o = getOS(id); showDlg('Complemento de orçamento · OS ' + id, '<p class="sm mu" style="margin-top:0">Serviço que apareceu depois. O valor é somado ao orçamento, sem apagar o que já existe.</p><div class="fg">' + fld('Valor do complemento (R$) *', '<input id="cp_v" inputmode="decimal" placeholder="0,00">') + fld('O que é (opcional)', '<input id="cp_d" maxlength="80">') + (ehSeg(o) && campo(o, 'segIncl') !== 'nao' ? fld('Peças da seguradora dentro deste valor (R$)', '<input id="cp_p" inputmode="decimal" placeholder="0,00">') : '') + '<label class="f chk full"><input type="checkbox" id="cp_a"' + (aprovado(o) != null ? ' checked' : '') + '> Já foi aprovado</label></div>', '<button class="btn p" onclick="salvarCompl(' + id + ')">Somar complemento</button>');
+};
+function somaCompl(o, c) { // soma um complemento aprovado ao valor aprovado
+  var f = base().os[o.id]; f.aprovado = c2((f.aprovado || 0) + c.v); if (c.p) { f.pecasSeg = c2((f.pecasSeg || 0) + c.p); if (!f.segIncl) f.segIncl = 'sim'; } o.cobrado = f.aprovado; c.apr = true;
+}
+function avisaMes(o) { var d = dataFat(o); return !d || ym(d) === mesAtual() || confirm('Esta OS foi faturada em ' + nomeMes(ym(d)) + '. O complemento vai aumentar o faturamento daquele mês. Continuar?'); }
+window.salvarCompl = function (id) {
+  var o = getOS(id), v = ler('cp_v'), p = $('cp_p') ? ler('cp_p') : null, apr = $('cp_a').checked, b = base(); if (!(v > 0)) return toast('Informe o valor do complemento', 1); if (p != null && !(p >= 0 && p <= v)) return toast('As peças não podem passar do valor do complemento', 1);
+  if (apr && aprovado(o) == null) return toast('Informe primeiro o valor aprovado do orçamento', 1); if (apr && !avisaMes(o)) return;
+  var f = b.os[id] = b.os[id] || { orcado: orcado(o) }; if (orcado(o) != null) f.orcado = c2(orcado(o) + v);
+  var c = { dt: new Date(HOJE), v: c2(v), p: p ? c2(p) : null, desc: val('cp_d'), apr: false }; (f.compl = f.compl || []).push(c); if (apr) somaCompl(o, c);
+  o.hist.push({ dt: new Date(), quem: quem(), txt: 'Complemento de orçamento: ' + brl(v) }); logA('💰', 'Complemento de ' + brl(v) + ' na OS ' + id); closeDlg(); refresh(); toast(apr && custoPecasOS(o) != null ? 'Somado. Confira se o custo das peças mudou.' : 'Complemento somado');
+};
+window.aprovarCompl = function (id, i) { var o = getOS(id), c = base().os[id].compl[i]; if (!c || c.apr) return; if (aprovado(o) == null) return toast('Informe primeiro o valor aprovado do orçamento', 1); if (!avisaMes(o) || !confirm('Aprovar o complemento de ' + brl(c.v) + '?')) return; somaCompl(o, c); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Complemento aprovado: ' + brl(c.v) }); refresh(); toast('Complemento aprovado'); };
+
+/* ================= dinheiro que não é receita nem despesa ================= */
+var MOVS_CX = { aporte: ['Aporte do dono (entra dinheiro)', 'e', 'Aporte do dono'], retirada: ['Retirada do dono (sai dinheiro)', 's', 'Retirada do dono'], devol: ['Devolução a um cliente (sai dinheiro)', 's', 'Devolução ao cliente'], transf: ['Transferência entre contas da oficina', 't', 'Transferência entre contas'] };
+window.dlgMov = function () {
+  showDlg('Dono e transferências', '<p class="sm mu" style="margin-top:0">Mexe no dinheiro, mas não é faturamento nem despesa: não entra no lucro.</p><div class="fg">' + fld('O que foi', '<select id="mv_t" onchange="$(\'mv_osw\').hidden=this.value!==\'devol\'">' + Object.keys(MOVS_CX).map(function (k) { return '<option value="' + k + '">' + MOVS_CX[k][0] + '</option>'; }).join('') + '</select>', 1) + '<label class="f full" id="mv_osw" hidden>Veículo<select id="mv_os">' + osOpts('', 1) + '</select></label>' + fld('Valor (R$) *', '<input id="mv_v" inputmode="decimal" placeholder="0,00">') + fld('Data', '<input type="date" id="mv_d" value="' + isoD(HOJE) + '">') + fld('Observação', '<input id="mv_o" maxlength="80">', 1) + '</div>', '<button class="btn p" onclick="salvarMov()">Registrar</button>');
+};
+window.salvarMov = function () {
+  var k = val('mv_t'), x = MOVS_CX[k], v = ler('mv_v'), dt = parseD(val('mv_d')), os = k === 'devol' ? +val('mv_os') || null : null; if (!(v > 0)) return toast('Informe um valor válido', 1); if (!dt || dt > HOJE) return toast('Confira a data', 1);
+  if (k === 'devol') { if (!os) return toast('Escolha o veículo da devolução', 1); if (v > recebidoOS(getOS(os)) + 0.009) return toast('Maior que o recebido deste veículo (' + brl(recebidoOS(getOS(os))) + ')', 1); }
+  var c = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dt: dt, desc: x[2] + (os ? ' — OS ' + os : '') + (val('mv_o') ? ' — ' + val('mv_o') : ''), tipo: x[1], valor: c2(v), nat: k }; if (os) c.os = os;
+  CAIXA.push(c); logA('💱', x[2] + ': ' + brl(v)); closeDlg(); refresh(); toast('Registrado');
+};
+window.dlgMovVer = function (id) { var c = CAIXA.find(function (x) { return x.id === id; }); if (!c) return; showDlg(esc(c.desc), '<p>' + brl(c.valor) + ' em ' + fd(c.dt) + '. Não entra no faturamento nem no lucro.</p>', '<button class="btn" onclick="excluirMov(\'' + id + '\')">Excluir</button>'); };
+window.excluirMov = function (id) { var i = CAIXA.findIndex(function (x) { return x.id === id; }); if (i < 0 || !confirm('Excluir este movimento?')) return; var c = CAIXA.splice(i, 1)[0]; logA('🗑️', 'Movimento excluído: ' + c.desc); closeDlg(); refresh(); toast('Excluído'); };
+
+/* ================= quanto pagar e previsão de saldo ================= */
+function maisDias(n) { var x = new Date(HOJE); x.setDate(x.getDate() + n); x.setHours(23, 59, 59, 999); return x; }
+function prazos() { // até quando, sempre incluindo o que já venceu
+  var dom = maisDias((7 - HOJE.getDay()) % 7), fim = diaNoMes(mesAtual(), 31); fim.setHours(23, 59, 59, 999);
+  var ab = aPagar().l, ate = function (d) { var l = ab.filter(function (f) { return new Date(f.venc) <= d; }); return { l: l.sort(function (a, b) { return a.venc - b.venc; }), v: c2(sum(l, function (f) { return f.valor; })), venc: l.filter(function (f) { return new Date(f.venc) < HOJE; }).length, sem: l.filter(function (f) { return f.semValor; }).length }; };
+  return { hoje: ate(maisDias(0)), semana: ate(dom), mes: ate(fim) };
+}
+var NOME_PRAZO = { hoje: 'Pagar hoje', semana: 'Pagar até domingo', mes: 'Pagar até o fim do mês' };
+function cartoesPrazo() { var P = prazos(); return '<div class="kpis k3">' + Object.keys(NOME_PRAZO).map(function (k) { var x = P[k]; return fk(NOME_PRAZO[k], brl(x.v), x.venc ? 'bad' : x.v ? 'warn' : 'ok', plural(x.l.length, 'conta', 'contas') + (x.venc ? ' · ' + x.venc + ' vencida' + (x.venc > 1 ? 's' : '') : '') + (x.sem ? ' · ' + x.sem + ' sem valor' : ''), 'pg:' + k); }).join('') + '</div>'; }
+function saldoCalc() { return c2(SALDO_INI + sum(movs().filter(function (m) { return m.dt <= maisDias(0); }), function (m) { return m.v; })); }
+function saldoHoje() { // dinheiro que existe agora; null = nunca informado (não se inventa)
+  var calc = saldoCalc(), aj = base().cfg.saldoAj;
+  return aj != null ? { v: c2(calc + aj), inf: true } : SALDO_INI ? { v: calc, inf: false } : { v: null, inf: false };
+}
+function previstos() { // recebimentos esperados, cada valor uma vez
+  var l = [];
+  OS.filter(function (o) { return !recusada(o); }).forEach(function (o) {
+    var falta = pendenteOS(o), plan = FIN.filter(function (f) { return f.t === 'r' && !f.pag && f.os === o.id; }).sort(function (a, b) { return a.venc - b.venc; });
+    plan.forEach(function (f) { var v = falta == null ? f.valor : Math.min(f.valor, falta); if (falta != null) falta = c2(falta - v); if (v > 0) l.push({ o: o, v: v, dt: new Date(f.venc) }); });
+    var pr = campo(o, 'prevRec'); if (falta > 0 && (pr || entregue(o) || faturado(o))) l.push({ o: o, v: falta, dt: pr ? new Date(pr) : null });
+  });
+  FIN.forEach(function (f) { if (f.t === 'r' && !f.pag && !f.os) l.push({ f: f, v: f.valor, dt: new Date(f.venc) }); });
+  return l;
+}
+function previsao(n) {
+  var lim = maisDias(n), ini = new Date(HOJE); ini.setHours(0, 0, 0, 0);
+  var rec = previstos(), P = { n: n, saldo: saldoHoje(), rec: rec.filter(function (x) { return x.dt && x.dt >= ini && x.dt <= lim; }), atras: rec.filter(function (x) { return x.dt && x.dt < ini; }), semData: rec.filter(function (x) { return !x.dt; }) };
+  P.pag = aPagar().l.filter(function (f) { return new Date(f.venc) <= lim; }); P.semValor = P.pag.filter(function (f) { return f.semValor; }).length;
+  P.sal = []; var prim = inicioDados(); [somaMes(mesAtual(), -1), mesAtual()].forEach(function (m) { if (m >= prim && vencFolha(m) <= lim) folhaFaltando(m).forEach(function (f) { P.sal.push({ f: f, m: m, v: f.salario }); }); });
+  P.vRec = c2(sum(P.rec, function (x) { return x.v; })); P.vPag = c2(sum(P.pag, function (f) { return f.valor; }) + sum(P.sal, function (x) { return x.v; }));
+  P.final = P.saldo.v == null ? null : c2(P.saldo.v + P.vRec - P.vPag); return P;
+}
+function linhaPrev(x, sinal) { var y = x.o ? linhaOS(x.o, sinal * x.v, x.dt ? 'previsto para ' + fd(x.dt) : 'sem data prevista') : linhaF(x.f); y.v = sinal * x.v; return y; }
+function blocoPrevisao() {
+  var S = saldoHoje(), h = '<h3 class="fgr">Previsão <small>estimativa, não é dinheiro garantido</small></h3><div class="kpis">' +
+    '<div class="kpi ok" role="button" tabindex="0" onclick="dlgSaldo()"><div class="kl">Dinheiro disponível hoje</div><div class="kv">' + (S.v == null ? 'Não informado' : brl(S.v)) + '</div><div class="ks">' + (S.inf ? 'conferido · toque para corrigir' : S.v == null ? 'toque para informar o saldo' : 'calculado pelos lançamentos · toque para conferir') + '</div></div>';
+  [7, 15, 30].forEach(function (n) { var P = previsao(n); h += fk('Previsto em ' + n + ' dias', P.final == null ? (P.vRec - P.vPag >= 0 ? '+' : '') + brl(P.vRec - P.vPag) : brl(P.final), 'prev ' + ((P.final == null ? P.vRec - P.vPag : P.final) >= 0 ? 'mut' : 'bad'), (P.final == null ? 'variação · ' : '') + '+' + brl(P.vRec) + ' · −' + brl(P.vPag), 'prev:' + n); });
+  var P30 = previsao(30), a = sum(P30.atras, function (x) { return x.v; }), sd = sum(P30.semData, function (x) { return x.v; });
+  return h + '</div>' + (a || sd || P30.semValor ? N.nota('Fora da previsão: ' + [a ? brl(a) + ' a receber já atrasado' : '', sd ? brl(sd) + ' a receber sem data prevista (informe em Valores)' : '', P30.semValor ? plural(P30.semValor, 'conta sem valor', 'contas sem valor') : ''].filter(Boolean).join('; ') + '.') : '');
+}
+window.dlgSaldo = function () { var S = saldoHoje(); showDlg('Dinheiro disponível hoje', '<p class="sm mu" style="margin-top:0">Quanto a oficina tem agora, somando conta do banco e caixa. O sistema acompanha a partir daí.</p><div class="fg">' + fld('Saldo de hoje (R$)', '<input id="sd_v" inputmode="decimal" value="' + (S.v == null ? '' : txtV(S.v)) + '">') + '</div>', '<button class="btn p" onclick="salvarSaldo()">Salvar saldo</button>'); };
+window.salvarSaldo = function () { var t = val('sd_v').trim(), neg = /^-/.test(t), v = valorBR(t.replace(/^-/, '')); if (!(v >= 0)) return toast('Informe o saldo', 1); if (neg) v = -v; var c = base().cfg; c.saldoAj = c2(v - saldoCalc()); c.saldoDt = new Date(HOJE); logA('💱', 'Saldo disponível conferido: ' + brl(v)); closeDlg(); refresh(); toast('Saldo salvo'); };
 
 /* ================= recebimentos e receitas avulsas ================= */
 function receber(o, v, dt, forma, parte, franq) {
@@ -399,11 +499,11 @@ window.salvarReceb = function (id) {
 window.dlgReceita = function (id) {
   var f = id ? getL(id) : null;
   if (f && f.os) return showDlg('Recebimento · OS ' + f.os, '<div class="info">' + [['Valor', brl(f.valor)], ['Pagador', esc(f.parte || '—')], ['Data', f.pag ? fd(f.pag) : 'previsto para ' + fd(f.venc)], ['Forma', esc(f.forma || '—')]].map(function (x) { return '<div><small>' + x[0] + '</small><b>' + x[1] + '</b></div>'; }).join('') + '</div>', '<button class="btn" onclick="excluirL(' + f.id + ')">Excluir</button>' + bDesf(f) + (f.pag ? '' : '<button class="btn ok" onclick="dlgPagar(' + f.id + ')">Receber</button>'));
-  showDlg(f ? 'Receita avulsa' : 'Nova receita avulsa', '<p class="sm mu" style="margin-top:0">Dinheiro que não vem de um veículo com OS. Para veículo, use “+ Recebimento” na ficha dele.</p><div class="fg">' + fld('Descrição *', '<input id="ra_d" maxlength="120" value="' + esc(f ? f.desc : '') + '">', 1) + fld('Valor (R$) *', '<input id="ra_v" inputmode="decimal" value="' + txtV(f && f.valor) + '">') + fld('Data prevista', '<input type="date" id="ra_dt" value="' + isoD(f ? f.venc : HOJE) + '">') + fld('Recebido em', '<input type="date" id="ra_pg" value="' + (f && f.pag ? isoD(f.pag) : '') + '"><small class="dica">Deixe vazio se ainda não recebeu.</small>') + fld('Quem paga', '<input id="ra_p" maxlength="80" value="' + esc(f ? f.parte : '') + '">') + '</div>', (f ? '<button class="btn" onclick="excluirL(' + f.id + ')">Excluir</button>' + bDesf(f) : '') + '<button class="btn p" onclick="salvarReceita(' + (f ? f.id : 0) + ')">Salvar</button>');
+  showDlg(f ? 'Receita avulsa' : 'Nova receita avulsa', '<p class="sm mu" style="margin-top:0">Dinheiro que não vem de um veículo com OS. Para veículo, use “+ Recebimento” na ficha dele. Dinheiro do dono não é receita: use “Dono e transferências”.</p><div class="fg">' + fld('Descrição *', '<input id="ra_d" maxlength="120" value="' + esc(f ? f.desc : '') + '">', 1) + fld('Valor (R$) *', '<input id="ra_v" inputmode="decimal" value="' + txtV(f && f.valor) + '">') + fld('Data prevista', '<input type="date" id="ra_dt" value="' + isoD(f ? f.venc : HOJE) + '">') + fld('Recebido em', '<input type="date" id="ra_pg" value="' + (f && f.pag ? isoD(f.pag) : '') + '"><small class="dica">Deixe vazio se ainda não recebeu.</small>') + fld('Quem paga', '<input id="ra_p" maxlength="80" value="' + esc(f ? f.parte : '') + '">') + '</div>', (f ? '<button class="btn" onclick="excluirL(' + f.id + ')">Excluir</button>' + bDesf(f) : '') + '<button class="btn p" onclick="salvarReceita(' + (f ? f.id : 0) + ')">Salvar</button>');
 };
 window.salvarReceita = function (id) {
   if (!need(['ra_d', 'ra_v'])) return; var v = ler('ra_v'), pg = parseD(val('ra_pg')); if (!(v > 0)) return toast('Informe um valor válido', 1); if (pg > HOJE) return toast('A data do recebimento não pode ser no futuro', 1);
-  var f = id ? getL(id) : { id: finSeq++, t: 'r', cat: 'Serviços', os: null, forma: 'PIX' }; Object.assign(f, { desc: val('ra_d'), valor: c2(v), venc: parseD(val('ra_dt')) || pg || new Date(HOJE), pag: pg, parte: val('ra_p') || '—' }); if (!id) FIN.push(f); closeDlg(); refresh(); toast('Receita salva');
+  var f = id ? getL(id) : { id: finSeq++, t: 'r', cat: 'Serviços', os: null, forma: 'PIX' }; if (f.pag && !pg) limpaPag(f); Object.assign(f, { desc: val('ra_d'), valor: c2(v), venc: parseD(val('ra_dt')) || pg || new Date(HOJE), pag: pg, parte: val('ra_p') || '—' }); if (!id) FIN.push(f); closeDlg(); refresh(); toast('Receita salva');
 };
 
 /* ================= DESPESAS ================= */
@@ -422,8 +522,7 @@ function pgContas() {
   var L = doMes.filter(function (f) { if (despC && catDe(f) !== despC) return false; if (!despS) return true; var s = situD(f)[2]; return despS === 'aberto' ? !f.pag : despS === 'paga' ? !!f.pag : s === despS; }).sort(function (a, b) { return a.venc - b.venc; });
   var ab = todas.filter(function (f) { return !f.pag; }), vc = ab.filter(function (f) { return situD(f)[2] === 'vencida'; }), px = ab.filter(function (f) { return situD(f)[2] === 'proxima'; }), v = function (l) { return brl(sum(l, function (f) { return f.valor; })); };
   var ger = doMes.filter(function (f) { return !direta(f); }), pg = ger.filter(function (f) { return f.pag; }), rot = m === '*' ? 'todos os meses' : nomeMes(m), h = '';
-  if (vc.length) h += '<div class="al bad go" role="button" tabindex="0" onclick="despVer(\'vencida\')"><span><b>' + plural(vc.length, 'conta vencida', 'contas vencidas') + '</b> · ' + v(vc) + '</span></div>';
-  if (px.length) h += '<div class="al warn go" role="button" tabindex="0" onclick="despVer(\'proxima\')"><span><b>' + plural(px.length, 'conta vence', 'contas vencem') + ' em até 7 dias</b> · ' + v(px) + '</span></div>';
+  h += cartoesPrazo();
   h += '<div class="kpis k4">' + kc('Despesas · ' + rot, v(ger), '', '', "despF('s','')") + kc('Pago', v(pg), 'ok', '', "despF('s','paga')") + kc('Falta pagar', v(ger.filter(function (f) { return !f.pag; })), 'warn', '', "despF('s','aberto')") + '</div>';
   h += '<div class="filters">' + fld('Mês', selMes('dp_m', m === '*' ? '' : m, -24, 2).replace('<select', '<select onchange="despF(\'m\',this.value)"').replace('">', '"><option value="*"' + (m === '*' ? ' selected' : '') + '>Todos os meses</option>')) + fld('Categoria', '<select id="dp_c" onchange="despF(\'c\',this.value)"><option value="">Todas</option>' + opts(NOMES_CAT.concat([CAT_PECA, CAT_DIR]), despC) + '</select>') + fld('Situação', '<select id="dp_s" onchange="despF(\'s\',this.value)">' + [['', 'Todas'], ['aberto', 'Em aberto'], ['vencida', 'Vencidas'], ['proxima', 'Vencem em até 7 dias'], ['paga', 'Pagas'], ['semvalor', 'Sem valor']].map(function (x) { return '<option value="' + x[0] + '"' + (despS === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>') + '</div>';
   h += '<div class="tw cel" id="despLista"><table><thead><tr><th>Despesa</th><th>Categoria</th><th>Competência</th><th>Vencimento</th><th class="n">Valor</th><th>Situação</th><th></th></tr></thead><tbody>' + (L.length ? L.map(function (f) {
@@ -458,18 +557,21 @@ window.dlgDespesa = function (id, pre) {
 };
 window.despCampos = function () {
   var c = val('ds_c'), dir = c === CAT_PECA || c === CAT_DIR, o = dir && val('ds_os') !== '*' ? getOS(val('ds_os')) : null, novo = !!$('ds_r');
+  var vd = $('ds_vd'); if (vd && !dspEd) vd.textContent = c === 'Boletos' || c === 'Materiais e insumos' ? 'Boleto de peça de um carro? Use a categoria “Peças de veículos”, para não contar duas vezes.' : 'Se ainda não sabe, deixe vazio: a conta fica marcada como “sem valor”.';
   $('ds_osw').hidden = !dir; $('ds_fw').hidden = c !== CAT_FUNC; $('ds_tw').hidden = dir;
   if (novo) { var fu = c === CAT_FUNC; $('ds_r').options[1].disabled = fu || dir; $('ds_r').options[2].disabled = fu; if (fu || (dir && val('ds_r') === 'mes')) $('ds_r').value = ''; $('ds_nw').hidden = val('ds_r') !== 'parc'; }
   var k = c === CAT_PECA ? 'custoPecas' : 'outros', at = o ? campo(o, k) : null, ed = dspEd, ja = o && k === 'custoPecas' ? sugestaoPecas(o, ed) : 0; $('ds_sw').hidden = !dir;
   var ch = c + '|' + val('ds_os'); if (!dir || ch === dspCh) { dspCh = ch; return; } dspCh = ch; // só sugere quando a escolha muda, para não desfazer o que a pessoa marcou
-  if (!o) { $('ds_s').checked = ed && ed.varios ? !ed.direto : true; $('ds_st').textContent = 'Contar como despesa do mês. Desmarque só se este gasto já está nos custos informados em cada veículo.'; return; }
+  if (!o) { var dentroOs = ed && ed.os && !ed.somou && direta(ed) && getOS(ed.os) && campo(getOS(ed.os), chaveSoma(ed)) != null; $('ds_s').checked = ed && ed.varios ? !ed.direto : !dentroOs; $('ds_st').textContent = dentroOs ? 'Contar como despesa do mês. Esta conta já está no custo informado da OS ' + ed.os + ': marque só se você for tirar o valor de lá em Valores.' : 'Contar como despesa do mês. Desmarque só se este gasto já está nos custos informados em cada veículo.'; return; }
   var mesma = ed && ed.os === o.id && chaveSoma(ed) === k, geral = ed && !direta(ed);
-  $('ds_s').checked = mesma ? !!ed.somou : geral || !!(ed && ed.somou) || (at == null && !ja);
+  var jaDentro = ed && ed.os && !ed.somou && direta(ed) && !mesma && getOS(ed.os) && campo(getOS(ed.os), chaveSoma(ed)) != null; // o valor já está no custo informado do veículo de origem
+  if (jaDentro) { $('ds_s').checked = false; $('ds_st').textContent = 'Somar ao custo. Esta conta já faz parte do custo informado da OS ' + ed.os + ': marque só se você for tirar o valor de lá em Valores.'; return; }
+  $('ds_s').checked = mesma ? !!ed.somou : at == null && ja ? false : geral || !!(ed && ed.somou) || at == null;
   $('ds_st').textContent = mesma && !ed.somou ? 'Somar ao custo do veículo. Hoje esta conta já faz parte do custo informado' + (at == null ? '.' : ' (' + brl(at) + ').') : at == null || (mesma && ed.somou) ? 'Somar ao custo do veículo.' + (ja ? ' Já há ' + brl(ja) + ' em peças registradas: marque só se esta conta é de outras peças.' : '') : 'Somar ao custo do veículo (já informado: ' + brl(at) + '). ' + ((ed && ed.somou) || geral ? 'Desmarque só se' : 'Deixe desmarcado se') + ' esta conta já faz parte desse valor.';
 };
 // fixa o que já estava lançado na versão anterior antes de mexer nas contas ligadas: o custo do veículo não pode mudar por causa da edição
 function fixarLeg(o) { if (!o || !(o.custos || []).length || campo(o, 'outros') != null) return; var b = base(), v = custosLeg(o); b.os[o.id] = b.os[o.id] || { orcado: orcado(o) }; b.os[o.id].outros = v; }
-function pagoParte(f) { return c2(sum(FIN.filter(function (x) { return x.parteDe === f.id; }), function (x) { return x.valor; })); }
+function pagoParte(f) { return c2(sum(FIN.filter(function (x) { return x.parteDe === f.id && x.pag; }), function (x) { return x.valor; })); }
 function mesRec(f) { return f.rm || compDe(f); } // mês em que a repetição gerou a conta; continua o mesmo se a competência for corrigida
 function somarCusto(o, k, v, ini) { var b = base(), f = b.os[o.id] = b.os[o.id] || { orcado: orcado(o) }; if (f[k] == null) { f[k] = k === 'outros' ? custosLeg(o) : ini || 0; f[k + 'Auto'] = true; } f[k] = c2(Math.max(0, f[k] + v)); }
 function chaveSoma(f) { return f.cat === 'Peças' ? 'custoPecas' : 'outros'; }
@@ -492,15 +594,19 @@ window.salvarDespesa = function (id) {
   if (func && !mesmo && FIN.some(function (x) { return x !== f && x.func === func && x.nat === 'salario' && compDe(x) === m; }) && !(f && f.nat === 'extra')) return toast('O salário deste funcionário em ' + nomeMes(m) + ' já está lançado. Use a aba Funcionários para registrar o pagamento.', 1);
   if (c === CAT_FUNC && !func && !(f && !f.func) && FIN.some(function (x) { return x !== f && x.t === 'p' && x.func && compDe(x) === m; })) return toast('Já há salários lançados por funcionário em ' + nomeMes(m) + '. Lançar a folha inteira contaria duas vezes.', 1);
   if (!f && FIN.some(function (x) { return x.t === 'p' && compDe(x) === m && c2(x.valor) === c2(v) && x.desc.trim().toLowerCase() === desc.trim().toLowerCase(); }) && !confirm('Já existe “' + desc + '” com este valor em ' + nomeMes(m) + '. Lançar outra?')) return;
+  if (!f && !dir && (c === 'Boletos' || c === 'Materiais e insumos') && v > 0) { var dp = OS.find(function (o) { return !recusada(o) && campo(o, 'custoPecas') === c2(v) && !FIN.some(function (x) { return x.t === 'p' && x.os === o.id && x.cat === 'Peças'; }); });
+    if (dp && !confirm('A OS ' + dp.id + ' (' + dp.veiculo + ') tem ' + brl(v) + ' de peças. Se este boleto é dessas peças, cancele e escolha “Peças de veículos”: senão o valor conta duas vezes. Salvar mesmo assim como despesa geral?')) return; }
   var dados = { t: 'p', cat: dir ? (c === CAT_PECA ? 'Peças' : 'Serviços') : c, comp: m, os: os, parte: val('ds_pa') || '—', forma: val('ds_fo'), obs: val('ds_o') }, alvo = f;
   if (val('ds_t') && !dir) dados.tipo = val('ds_t'); if (dir && !os) { dados.varios = true; if (!marca) dados.direto = true; } if (func) { dados.func = func; dados.nat = f && f.nat || 'salario'; }
+  if (f && (f.parteDe || FIN.some(function (x) { return x.parteDe === f.id; })) && ((f.os || null) !== os || catDe(f) !== c || (dir && marca !== !!f.somou))) return toast('Esta conta foi paga em partes. Para mudar o veículo ou a categoria, desfaça os pagamentos antes.', 1);
   if (f) {
-    var velho = f.valor, vCat = f.cat, vOs = f.os, tinha = os ? sugestaoPecas(getOS(os), f) : 0, orig = mesRec(f); fixarLeg(getOS(vOs)); if (os) fixarLeg(getOS(os)); tirarSoma(f); if (f.rec) f.rm = orig; if (!dados.tipo) delete f.tipo; if (!dados.direto) delete f.direto; if (!dados.varios) delete f.varios; if (!func) { delete f.func; delete f.nat; }
+    if (f.pag && !pg) limpaPag(f);
+    var venAnt = isoD(f.venc), velho = f.valor, vCat = f.cat, vOs = f.os, tinha = os ? sugestaoPecas(getOS(os), f) : 0, orig = mesRec(f); fixarLeg(getOS(vOs)); if (os) fixarLeg(getOS(os)); tirarSoma(f); if (f.rec) f.rm = orig; if (!dados.tipo) delete f.tipo; if (!dados.direto) delete f.direto; if (!dados.varios) delete f.varios; if (!func) { delete f.func; delete f.nat; }
     if (!dir && catDe(f) === c && !vOs) dados.cat = f.cat; // categoria não mudou: mantém o registro como estava
     Object.assign(f, dados, { desc: desc, valor: v == null ? 0 : c2(v), venc: ve, pag: pg }); if (v == null) f.semValor = true; else delete f.semValor;
     if (marca && os) { somarCusto(getOS(os), chaveSoma(f), f.valor, tinha); f.somou = f.valor; }
     if (velho !== f.valor) N.hist(f, 'Valor: ' + brl(velho) + ' → ' + brl(f.valor));
-    if (f.rec && val('ds_ap') === 'prox') { var r = base().rec.find(function (x) { return x.id === f.rec; }); if (r) { Object.assign(r, { desc: desc, cat: f.cat, valor: v == null ? null : c2(f.valor + pagoParte(f)), dia: ve.getDate(), dm: difMes(ym(ve), orig), parte: f.parte, forma: f.forma, tipo: f.tipo || null }); FIN.slice().forEach(function (x) { if (x.rec !== r.id || x === f || x.pag || mesRec(x) <= orig) return; var pp = pagoParte(x), cx = compDe(x); deRec(r, mesRec(x), x); x.comp = cx; if (pp && r.valor != null) { x.valor = c2(r.valor - pp); if (x.valor <= 0) { FIN.splice(FIN.indexOf(x), 1); (r.pulados = r.pulados || []).push(mesRec(x)); } } }); } }
+    if (f.rec && val('ds_ap') === 'prox') { var r = base().rec.find(function (x) { return x.id === f.rec; }); if (r) { Object.assign(r, { desc: desc, cat: f.cat, valor: v == null ? null : c2(f.valor + pagoParte(f)), parte: f.parte, forma: f.forma, tipo: f.tipo || null }); if (isoD(ve) !== venAnt) { r.dia = ve.getDate(); r.dm = difMes(ym(ve), orig); } FIN.slice().forEach(function (x) { if (x.rec !== r.id || x === f || x.pag || mesRec(x) <= orig) return; var pp = pagoParte(x), cx = compDe(x); deRec(r, mesRec(x), x); x.comp = cx; if (pp && r.valor != null) { x.valor = c2(r.valor - pp); if (x.valor <= 0) { FIN.splice(FIN.indexOf(x), 1); (r.pulados = r.pulados || []).push(mesRec(x)); } } }); } }
   } else {
     if (os) fixarLeg(getOS(os)); var jaTinha = os ? sugestaoPecas(getOS(os)) : 0, nv = function (x) { var y = Object.assign({ id: finSeq++, pag: null }, dados, x); FIN.push(y); return y; };
     if (rep === 'parc') { var tot = Math.round(v * 100), cada = Math.floor(tot / n), g = finSeq; for (var i = 0; i < n; i++) { var y = nv({ desc: desc + ' (' + (i + 1) + '/' + n + ')', valor: (i === n - 1 ? tot - cada * (n - 1) : cada) / 100, comp: somaMes(m, i), venc: diaNoMes(somaMes(ym(ve), i), ve.getDate()), pag: i ? null : pg, parc: { n: i + 1, de: n, g: g } }); if (!i) alvo = y; } }
@@ -531,7 +637,7 @@ window.dlgPagar = function (id) {
   showDlg((r ? 'Receber: ' : 'Pagar: ') + esc(f.desc), '<div class="fg">' + fld(r ? 'Recebido em' : 'Pago em', '<input type="date" id="pg_d" value="' + isoD(HOJE) + '">') + fld('Valor (R$)', '<input id="pg_v" inputmode="decimal" value="' + (f.semValor ? '' : txtV(f.valor)) + '"><small class="dica">Se for só uma parte, o restante continua em aberto.</small>') + fld('Forma', '<select id="pg_f">' + opts(FORMAS, f.forma) + '</select>') + '</div>', '<button class="btn ok" onclick="salvarPagar(' + id + ')">' + (r ? 'Registrar recebimento' : 'Registrar pagamento') + '</button>');
 };
 function quitar(f, v, dt, forma) { if (f.t === 'p' && f.os) fixarLeg(getOS(f.os)); // parte do valor: separa em dois registros; a soma continua a mesma
-  var x = f; if (!f.semValor && v < f.valor - 0.009) { x = Object.assign({}, f, { id: finSeq++, valor: c2(v), anexos: [], hist: [] }); if (f.somou) { x.somou = c2(v); f.somou = c2(f.somou - v); } x.parteDe = f.parteDe || f.id; delete x.rec; delete x.baixou; f.valor = c2(f.valor - v); FIN.push(x); } else { if (f.semValor) f.antes = null; else if (v > f.valor + 0.009) f.antes = f.valor; if (!f.semValor && v > f.valor + 0.009) { N.hist(f, 'Pago ' + brl(v - f.valor) + ' a mais (juros ou multa)');
+  var x = f; if (!f.semValor && v < f.valor - 0.009) { x = Object.assign({}, f, { id: finSeq++, valor: c2(v), anexos: [], hist: [] }); if (f.somou) { x.somou = c2(v); f.somou = c2(f.somou - v); } x.parteDe = f.parteDe || f.id; delete x.rec; delete x.baixou; delete x.antes; delete x.juros; delete x.quit; f.valor = c2(f.valor - v); FIN.push(x); } else { if (f.semValor) f.antes = null; else if (v > f.valor + 0.009) f.antes = f.valor; if (!f.semValor && v > f.valor + 0.009) { N.hist(f, 'Pago ' + brl(v - f.valor) + ' a mais (juros ou multa)');
     if (direta(f)) { delete f.antes; f.juros = finSeq; FIN.push({ id: finSeq++, t: 'p', desc: 'Juros ou multa — ' + f.desc, cat: 'Outras despesas', os: null, comp: ym(dt), valor: c2(v - f.valor), venc: dt, pag: dt, parte: f.parte, forma: forma, obs: '' }); v = f.valor; } } // conta de veículo: o acréscimo é despesa da oficina, não custo do serviço
     f.valor = c2(v); delete f.semValor; }
   x.pag = dt; x.forma = forma; x.quit = true; N.hist(x, (x.t === 'r' ? 'Recebido em ' : 'Pago em ') + fd(dt)); if (x.t === 'r' && x.os && getOS(x.os)) { var o = getOS(x.os); o.recebido = c2((o.recebido || 0) + x.valor); } return x;
@@ -541,6 +647,7 @@ window.salvarPagar = function (id) {
   if (!f.semValor && v > f.valor + 0.009 && !confirm('O valor é maior que o da conta (' + brl(f.valor) + '). Registrar a diferença como juros ou multa?')) return;
   quitar(f, v, dt, val('pg_f')); logA(f.t === 'r' ? '💰' : '🧾', (f.t === 'r' ? 'Recebido: ' : 'Pago: ') + f.desc + ' — ' + brl(v)); closeDlg(); refresh(); toast('Registrado: ' + brl(v));
 };
+function limpaPag(f) { if (f.juros) { var j = getL(f.juros); if (j) FIN.splice(FIN.indexOf(j), 1); } delete f.juros; delete f.antes; delete f.quit; delete f.recibo; }
 function bDesf(f) { return podeDesfazer(f) ? '<button class="btn" onclick="desfazerPag(' + f.id + ')">Desfazer ' + (f.t === 'r' ? 'recebimento' : 'pagamento') + '</button>' : ''; }
 // desfaz só o pagamento: a conta volta a ficar em aberto, com o valor que tinha
 function podeDesfazer(f) { return !!f.pag && (f.t === 'p' || !!f.quit || !f.os) && !(f.baixou || []).length; }
@@ -550,12 +657,15 @@ window.desfazerPag = function (id) {
   if (f.juros) { var j = getL(f.juros); if (j) FIN.splice(FIN.indexOf(j), 1); delete f.juros; }
   if (f.antes !== undefined) { if (f.antes == null) { f.semValor = true; f.valor = 0; } else f.valor = f.antes; delete f.antes; }
   f.pag = null; delete f.quit; delete f.recibo; N.hist(f, (f.t === 'r' ? 'Recebimento' : 'Pagamento') + ' desfeito');
-  var pai = f.parteDe && getL(f.parteDe); if (pai && !pai.pag && !pai.semValor) { pai.valor = c2(pai.valor + f.valor); if (f.somou) pai.somou = c2((pai.somou || 0) + f.somou); if ((f.anexos || []).length) pai.anexos = (pai.anexos || []).concat(f.anexos); FIN.splice(FIN.indexOf(f), 1); N.hist(pai, 'Pagamento parcial de ' + brl(f.valor) + ' desfeito'); }
+  var raiz = f.parteDe ? getL(f.parteDe) : f;
+  if (raiz && !raiz.pag && !raiz.semValor) FIN.filter(function (x) { return x !== raiz && x.parteDe === raiz.id && !x.pag && x.os === raiz.os && x.cat === raiz.cat && !!x.direto === !!raiz.direto; }).forEach(function (x) {
+    raiz.valor = c2(raiz.valor + x.valor); if (x.somou) raiz.somou = c2((raiz.somou || 0) + x.somou); if ((x.anexos || []).length) raiz.anexos = (raiz.anexos || []).concat(x.anexos); FIN.splice(FIN.indexOf(x), 1); N.hist(raiz, 'Pagamento parcial de ' + brl(x.valor) + ' desfeito'); });
   logA('↩️', (f.t === 'r' ? 'Recebimento' : 'Pagamento') + ' desfeito: ' + f.desc + ' — ' + brl(f.valor)); closeDlg(); refresh(); toast('A conta voltou a ficar em aberto');
 };
 window.excluirL = function (id) {
   var f = getL(id), i = FIN.indexOf(f); if (!f || !confirm('Excluir “' + f.desc + '” (' + brl(f.valor) + ')? ' + (podeDesfazer(f) ? 'Isto apaga a conta inteira. Se só o pagamento está errado, cancele e use “Desfazer pagamento”.' : f.rec ? 'Os outros meses continuam.' : direta(f) && f.os && !f.somou ? 'O custo do veículo não muda; se precisar, ajuste em Valores.' : 'Não dá para desfazer.'))) return;
   if (f.t === 'p' && f.os) fixarLeg(getOS(f.os)); tirarSoma(f); if (f.nat === 'salario') { var cf = base().cfg; (cf.pulaFolha = cf.pulaFolha || []).push(f.func + '|' + compDe(f)); }
+  if (f.juros) { var jr = getL(f.juros); if (jr) FIN.splice(FIN.indexOf(jr), 1); }
   Object.keys(V2R.parc || {}).forEach(function (k) { if (V2R.parc[k].fin === f.id) delete V2R.parc[k].fin; });
   (f.baixou || []).forEach(function (b) { var x = getL(b.id); if (x && !x.pag) x.valor = c2(x.valor + b.valor); else FIN.push(Object.assign({}, b, { id: x ? finSeq++ : b.id })); }); // devolve a parcela prevista que este recebimento tinha baixado
   i = FIN.indexOf(f); if (f.t === 'r' && f.pag && f.os && getOS(f.os)) { var o = getOS(f.os); o.recebido = c2(Math.max(0, (o.recebido || 0) - f.valor)); o.hist.push({ dt: new Date(), quem: quem(), txt: 'Recebimento excluído: ' + brl(f.valor) }); }
@@ -616,7 +726,8 @@ window.salvarPagarFunc = function (id, m, ext, rec) {
     if (v > sum(ab, function (y) { return y.valor; }) + 0.009) return toast('Maior que o salário pendente. Para pagar a mais, escolha “Extra”.', 1);
     var resta = v; ab.forEach(function (y) { if (resta < 0.01) return; var q = Math.min(resta, y.valor); pg = quitar(y, q, dt, fo_); resta = c2(resta - q); });
   } else if (ext && getL(ext) && !getL(ext).pag) pg = quitar(getL(ext), v, dt, fo_);
-  else { pg = novoSal(f, m, v); pg.nat = 'extra'; pg.desc = 'Extra — ' + f.nome; pg.venc = dt; quitar(pg, v, dt, fo_); }
+  else { var ja = rec && FIN.find(function (y) { return y.func === id && y.nat === 'extra' && !y.pag && compDe(y) === m && c2(y.valor) === v; });
+    if (ja) pg = quitar(ja, v, dt, fo_); else { pg = novoSal(f, m, v); pg.nat = 'extra'; pg.desc = 'Extra — ' + f.nome; pg.venc = dt; quitar(pg, v, dt, fo_); } }
   if (val('pf_o')) pg.obs = val('pf_o'); if (rec) pg.recibo = rec;
   else if ($('pf_r') && $('pf_r').checked) { var parcial = nat === 'salario' && lancF(id, m).some(function (y) { return !y.pag && y.nat === 'salario'; }), n = recSeq++; RECIBOS.push({ n: n, tipo: nat === 'extra' ? 'Bônus' : parcial ? 'Adiantamento' : 'Salário mensal', nome: f.nome, ref: val('pf_o') || (nat === 'extra' ? 'pagamento extra' : 'salário de ' + nomeMes(m)), bruto: v, desc: 0, forma: fo_, data: dt }); pg.recibo = n; lastRecibo = n; toast('Pagamento registrado e recibo nº ' + nRec(n) + ' gerado em Recibos'); }
   logA('💸', 'Pagamento de ' + f.nome + ': ' + brl(v)); closeDlg(); refresh(); if (!pg.recibo || rec) toast('Pagamento registrado: ' + brl(v));
@@ -626,6 +737,6 @@ window.finPagoFuncMes = function () { return sum(FIN.filter(function (f) { retur
 
 /* ---------- usado por outras telas ---------- */
 window.custoTotal = custosOS; window.lucro = lucroOS;
-N.fin = { num: valorBR, orcado: orcado, aprovado: aprovado, receita: receita, custos: custosOS, lucro: lucroOS, margem: function (o) { return margemDe(lucroOS(o), receita(o)); }, completo: completo, faltas: faltas, recebido: recebidoOS, pendente: pendenteOS, apurar: apurar, fonte: fonte, aReceber: aReceber, aPagar: aPagar, compDe: compDe, catDe: catDe, direta: direta, somarCusto: somarCusto, gerar: gerar, entregue: entregue, periodo: per, NOMES_CAT: NOMES_CAT };
-N.soAdmin(['dlgOrc', 'salvarOrc', 'finAprovar', 'finSemPecas', 'dlgReceb', 'salvarReceb', 'dlgReceita', 'salvarReceita', 'dlgDespesa', 'salvarDespesa', 'encerrarRec', 'dlgPagar', 'salvarPagar', 'excluirL', 'desfazerPag', 'abrirAnexo', 'tirarAnexo', 'folhaCfg', 'gerarFolha', 'dlgSal', 'salvarSal', 'semSal', 'dlgPagarFunc', 'salvarPagarFunc', 'finFonte']);
+N.fin = { num: valorBR, orcado: orcado, aprovado: aprovado, receita: receita, custos: custosOS, lucro: lucroOS, margem: function (o) { return margemDe(lucroOS(o), receita(o)); }, completo: completo, faltas: faltas, recebido: recebidoOS, pendente: pendenteOS, apurar: apurar, fonte: fonte, previsao: previsao, saldoHoje: saldoHoje, prazos: prazos, dataFat: dataFat, situFin: situFin, aReceber: aReceber, aPagar: aPagar, compDe: compDe, catDe: catDe, direta: direta, somarCusto: somarCusto, gerar: gerar, entregue: entregue, periodo: per, NOMES_CAT: NOMES_CAT };
+N.soAdmin(['dlgOrc', 'salvarOrc', 'finAprovar', 'finSemPecas', 'dlgReceb', 'salvarReceb', 'dlgReceita', 'salvarReceita', 'dlgDespesa', 'salvarDespesa', 'encerrarRec', 'dlgPagar', 'salvarPagar', 'excluirL', 'desfazerPag', 'abrirAnexo', 'tirarAnexo', 'folhaCfg', 'gerarFolha', 'dlgSal', 'salvarSal', 'semSal', 'dlgPagarFunc', 'salvarPagarFunc', 'finFonte', 'finFaturar', 'dlgCompl', 'salvarCompl', 'aprovarCompl', 'dlgMov', 'salvarMov', 'dlgMovVer', 'excluirMov', 'dlgSaldo', 'salvarSaldo']);
 })();

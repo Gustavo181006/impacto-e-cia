@@ -7,8 +7,8 @@
    Os dados fictícios são criados na primeira visita, com datas relativas ao dia de hoje. */
 (function () {
   'use strict';
-  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', GUARDA = null, FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 5;
-  var CENARIOS = { completa: 'Oficina completa', reduzida: 'Equipe reduzida' };
+  var BANCO = 'icdemo-banco', SESSAO = 'icdemo-sessao', GUARDA = null, FOTO = 'icdemo-foto-', CEN = 'icdemo-cenario', SEMENTE = 6;
+  var CENARIOS = { completa: 'Oficina completa', reduzida: 'Equipe reduzida', mes: 'Mês financeiro (exemplo)' };
   function cenario() { var c = ler(CEN); return CENARIOS[c] ? c : 'completa'; }
   var mem = {};
   function ler(k) { try { return localStorage.getItem(k); } catch (e) { return mem[k] || null; } }
@@ -849,7 +849,80 @@
     var db = { semente: SEMENTE, cenario: cen || 'completa', criado_em: agora(), versao: 1, docs: { operacional: op, restrito: rest }, usuarios: usuarios, usuario_funcoes: uf, funcoes: funcoes,
       os_patio: [], os_tarefas: TAR, os_tarefa_eventos: EVT, auditoria: aud, sessoes: {}, falhas: {},
       seq: { tarefa: seqT, evento: seqE, funcao: funcoes.length, aud: 100 } };
-    DB = db; sincronizarPatio(op);
+    if (cen === 'mes') mesFinanceiro(db);
+    DB = db; sincronizarPatio(db.docs.operacional);
     return db;
+  }
+  // Cenário "Mês financeiro": um mês fechado, pequeno o bastante para conferir na calculadora (tudo fictício).
+  // O mês é o de 15 dias atrás. Pagamentos ficam dentro dele; contas em aberto vencem em datas relativas a hoje.
+  function mesFinanceiro(db) {
+    var op = db.docs.operacional, rs = db.docs.restrito, H = new Date(); H.setHours(0, 0, 0, 0);
+    var ref = new Date(H); ref.setDate(ref.getDate() - 15);
+    var Y = ref.getFullYear(), M = ref.getMonth(), comp = function (n) { var x = new Date(Y, M + (n || 0), 1); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0'); };
+    var noMes = function (d) { var x = new Date(Y, M, d, 10); return (x > H ? H : x).toISOString(); }; // dia do mês do exemplo, nunca no futuro
+    var rel = function (n) { var x = new Date(H); x.setDate(x.getDate() + n); return x.toISOString(); };
+    var OS = [], osFin = {}, FIN = [], vals = {}, fin = 0;
+    var lanc = function (f) { var x = Object.assign({ id: ++fin, t: 'p', os: null, pag: null, forma: 'PIX', parte: '—', obs: '' }, f); FIN.push(x); return x; };
+    function carro(id, veiculo, placa, cliente, origem, etapa, valores, rec, extra) {
+      var o = { id: id, cliente: cliente, tel: '(33) 9 0000-0000', veiculo: veiculo, placa: placa, cor: 'Prata', origem: origem, sinistro: origem === 'Particular' ? '' : 'DEMO-' + id, etapa: etapa,
+        entrada: noMes(2), previsao: noMes(20), desdeEtapa: noMes(10), entregue: etapa === 10 ? noMes(18) : null, sol: ['Lanternagem e pintura'], obs: '', hist: [], tempos: [], pecas: (extra && extra.pecas) || [], previsaoConfirmada: false };
+      OS.push(o);
+      var total = 0; (rec || []).forEach(function (x) { total += x[0]; lanc({ t: 'r', desc: (x[1] ? 'Franquia OS ' : 'Recebimento OS ') + id + ' — ' + veiculo.split(' ')[0], cat: origem === 'Particular' || x[1] ? 'Serviços' : 'Seguradora', parte: x[1] || origem === 'Particular' ? cliente : origem, os: id, valor: x[0], venc: noMes(19), pag: noMes(19), franq: !!x[1] }); });
+      osFin[id] = { cobrado: valores.aprovado != null ? valores.aprovado : valores.orcado, recebido: total, mo: 0, custos: [], pecasCusto: o.pecas.map(function () { return 0; }), pecasPreco: o.pecas.map(function () { return 0; }), orc: null };
+      vals[id] = Object.assign({}, valores, valores.aprovado != null ? { aprovDt: noMes(3) } : {});
+      return o;
+    }
+    // A: todas as peças da seguradora; franquia paga e pagamento parcial da seguradora
+    carro(2001, 'Onix LT 2021 (peças da seguradora)', 'DMM1A01', 'Ana Exemplo', 'Porto Seguro', 10, { orcado: 6000, aprovado: 6000, pecasSeg: 2500, segIncl: 'sim', franquia: 900, custoPecas: 0 }, [[900, 1], [1600]]);
+    // B: todas as peças compradas pela oficina, em 3 parcelas
+    carro(2002, 'HB20 2020 (peças da oficina, parceladas)', 'DMM2B02', 'Bruno Exemplo', 'Particular', 10, { orcado: 4200, aprovado: 4200, custoPecas: 1500 }, [[4200]]);
+    [0, 1, 2].forEach(function (k) { lanc({ desc: 'Peças HB20 (' + (k + 1) + '/3)', cat: 'Peças', parte: 'Auto Peças Exemplo', os: 2002, valor: 500, somou: 500, comp: comp(k), venc: k === 0 ? noMes(8) : rel(k === 1 ? 10 : 40), pag: k === 0 ? noMes(8) : null, forma: 'Boleto', parc: { n: k + 1, de: 3, g: 9001 } }); });
+    // C: peças das duas origens; entregue com pagamento pendente
+    carro(2003, 'Corolla 2019 (duas origens, falta receber)', 'DMM3C03', 'Carla Exemplo', 'Azul Seguros', 10, { orcado: 8000, aprovado: 8000, pecasSeg: 2000, segIncl: 'sim', franquia: 1000, custoPecas: 1200, prevRec: rel(25) }, [[1000, 1]]);
+    lanc({ desc: 'Peças Corolla', cat: 'Peças', parte: 'Auto Peças Exemplo', os: 2003, valor: 1200, somou: 1200, comp: comp(0), venc: noMes(9), pag: noMes(9) });
+    // D: orçamento complementar
+    carro(2004, 'Strada 2022 (com complemento)', 'DMM4D04', 'Diego Exemplo', 'Bradesco Seguros', 10, { orcado: 3800, aprovado: 3800, custoPecas: 600, outros: 150, compl: [{ dt: noMes(11), v: 800, p: null, desc: 'Reparo do para-lama', apr: true }] }, [[3800]]);
+    lanc({ desc: 'Peças Strada', cat: 'Peças', os: 2004, valor: 600, somou: 600, comp: comp(0), venc: noMes(9), pag: noMes(9) });
+    lanc({ desc: 'Guincho Strada', cat: 'Serviços', os: 2004, valor: 150, somou: 150, comp: comp(0), venc: noMes(4), pag: noMes(4) });
+    // E: em execução, com adiantamento; ainda não é faturamento
+    carro(2005, 'Argo 2023 (em execução, adiantou)', 'DMM5E05', 'Elisa Exemplo', 'Particular', 5, { orcado: 2500, aprovado: 2500, custoPecas: 400 }, [[1000]]);
+    lanc({ desc: 'Peças Argo', cat: 'Peças', os: 2005, valor: 400, somou: 400, comp: comp(0), venc: noMes(10), pag: noMes(10) });
+    lanc({ t: 'r', desc: 'Saldo combinado OS 2005', cat: 'Serviços', parte: 'Elisa Exemplo', os: 2005, valor: 1500, venc: rel(20) });
+    // F: faturado antes da entrega
+    carro(2006, 'Kicks 2021 (faturado, ainda na oficina)', 'DMM6F06', 'Fábio Exemplo', 'Tokio Marine', 6, { orcado: 5000, aprovado: 5000, custoPecas: 700, fat: 'data', fatDt: noMes(12), prevRec: rel(12) }, []);
+    lanc({ desc: 'Peças Kicks', cat: 'Peças', os: 2006, valor: 700, somou: 700, comp: comp(0), venc: noMes(10), pag: noMes(10) });
+    // G: serviço que deu prejuízo
+    carro(2007, 'Gol 2015 (deu prejuízo)', 'DMM7G07', 'Gabi Exemplo', 'Particular', 10, { orcado: 1200, aprovado: 1200, custoPecas: 900, outros: 500 }, [[1200]]);
+    lanc({ desc: 'Peças Gol', cat: 'Peças', os: 2007, valor: 900, somou: 900, comp: comp(0), venc: noMes(6), pag: noMes(6) });
+    lanc({ desc: 'Solda terceirizada Gol', cat: 'Serviços', os: 2007, valor: 500, somou: 500, comp: comp(0), venc: noMes(7), pag: noMes(7) });
+    // H: orçamento cancelado depois de comprar peça; o adiantamento foi devolvido
+    var h = carro(2008, 'Fiesta 2014 (cancelado)', 'DMM8H08', 'Hugo Exemplo', 'Particular', 1, { orcado: 1800, aprovado: 1800, custoPecas: 300 }, [[500]]);
+    h.comercial = { situ: 'recusado', dt: noMes(14), motivo: 'Cliente desistiu' }; h.saida = noMes(14);
+    lanc({ desc: 'Peça Fiesta', cat: 'Peças', os: 2008, valor: 300, somou: 300, comp: comp(0), venc: noMes(5), pag: noMes(5) });
+    // I: entregue, mas ainda não faturado
+    carro(2009, 'Mobi 2022 (entregue, a faturar)', 'DMM9I09', 'Iara Exemplo', 'Porto Seguro', 10, { orcado: 2000, aprovado: 2000, custoPecas: 0, fat: 'nao' }, []);
+    // J: aguardando aprovação
+    carro(2010, 'Renegade 2020 (aguardando aprovação)', 'DMM0J10', 'João Exemplo', 'Particular', 0, { orcado: 3300 }, []);
+
+    // equipe: três com salário; um já pago
+    var sal = [2800, 2500, 2200];
+    rs.FUNC.forEach(function (f, i) { if (i < 3) { f.salario = sal[i]; f.adm = '2025-01-06T12:00:00.000Z'; delete f.semSalario; } else { f.salario = 0; f.semSalario = true; } });
+    rs.FUNC.slice(0, 3).forEach(function (f, i) { lanc({ desc: 'Salário — ' + f.nome, cat: 'Pagamento dos funcionários', parte: f.nome, func: f.id, nat: 'salario', comp: comp(0), valor: sal[i], venc: i ? rel(5) : noMes(5), pag: i ? null : noMes(5) }); });
+    // contas do mês
+    var REC = [{ id: 1, desc: 'Aluguel do galpão', cat: 'Aluguel', valor: 3000, dia: 10, dm: 0, parte: 'Imobiliária Exemplo', forma: 'Boleto', tipo: null, ini: comp(0), fim: null, pulados: [] }];
+    lanc({ desc: 'Aluguel do galpão', cat: 'Aluguel', parte: 'Imobiliária Exemplo', valor: 3000, comp: comp(0), rec: 1, rm: comp(0), venc: noMes(10), pag: noMes(10), forma: 'Boleto' });
+    [['Água e esgoto', 'Água', 180, noMes(12), noMes(12)], ['Tintas e vernizes', 'Materiais e insumos', 2100, noMes(8), noMes(8)],
+      ['Boleto da distribuidora (vencido)', 'Boletos', 640, rel(-3), null], ['Internet (vence hoje)', 'Internet e telefone', 150, rel(0), null],
+      ['Energia da cabine', 'Energia elétrica', 900, rel(2), null], ['Simples Nacional (exemplo)', 'Impostos e taxas', 1300, rel(10), null]]
+      .forEach(function (c) { lanc({ desc: c[0], cat: c[1], valor: c[2], comp: comp(0), venc: c[3], pag: c[4], forma: 'Boleto' }); });
+    lanc({ t: 'r', desc: 'Polimento de balcão', cat: 'Serviços', parte: 'Cliente de balcão', valor: 300, venc: noMes(16), pag: noMes(16) });
+
+    op.OS = OS; op.MOVS = []; op.AGENDA = [];
+    var V2 = op.V2; ['ativ', 'pend', 'retrab', 'agParc'].forEach(function (k) { if (V2[k]) V2[k] = []; });
+    db.os_tarefas = []; db.os_tarefa_eventos = []; db.seq.tarefa = 0; db.seq.evento = 0;
+    rs.osFin = osFin; rs.FIN = FIN; rs.finSeq = 9100; rs.SALDO_INI = 8000; rs.RECIBOS = []; rs.ATIV = []; rs.OCORR = []; rs.DOCS = [];
+    rs.CAIXA = [{ id: 'mdemo1', dt: noMes(2), desc: 'Aporte do dono', tipo: 'e', valor: 5000, nat: 'aporte' }, { id: 'mdemo2', dt: noMes(20), desc: 'Retirada do dono', tipo: 's', valor: 2000, nat: 'retirada' },
+      { id: 'mdemo3', dt: noMes(13), desc: 'Transferência entre contas', tipo: 't', valor: 1000, nat: 'transf' }, { id: 'mdemo4', dt: noMes(15), desc: 'Devolução ao cliente — OS 2008', tipo: 's', valor: 500, nat: 'devol', os: 2008 }];
+    rs.V2R = { retrab: {}, parc: {}, fin: { os: vals, rec: REC, seq: 1, cfg: { folhaAuto: false, diaFolha: 5, saldoAj: 0 } } };
   }
 })();
