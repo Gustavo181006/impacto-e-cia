@@ -51,7 +51,9 @@ async function conectar(somenteLeitura) {
     if (!fs.existsSync(ca)) morrer('falta o certificado backup/supabase-ca.crt (ver LEIA-ME.md).');
     ssl = { ca: fs.readFileSync(ca, 'utf8'), rejectUnauthorized: true };
   }
-  const password = await perguntar('Senha do banco', 'BKP_SENHA_BANCO');
+  let password = await perguntar('Senha do banco', 'BKP_SENHA_BANCO');
+    for (let i = 0; !password && i < 3; i++) { console.log('Chegou vazio. Cole a senha (Cmd+V) e só depois aperte Enter.'); password = await perguntar('Senha do banco', 'BKP_SENHA_BANCO'); }
+    if (!password) morrer('a senha do banco não foi digitada. Nada foi feito.');
   let repeticoes = 0;
   for (let i = 0; i < tentativas.length; i++) {
     const [host, user] = tentativas[i], intermediario = host.endsWith('.pooler.supabase.com');
